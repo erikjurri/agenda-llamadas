@@ -14,7 +14,7 @@ export const TEXTOS = {
   mesSiguiente: "Mes siguiente",
   siguiente: "Siguiente",
   franjas: { madrugada: "Madrugada", manana: "Mañana", tarde: "Tarde", noche: "Noche" },
-  nocheAviso: "A esas horas es de noche en tu zona horaria.",
+  nocheAviso: "en tu zona horaria",
   tusDatos: "Tus datos",
   volver: "Volver",
   nombre: "Nombre y apellidos",

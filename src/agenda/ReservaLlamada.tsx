@@ -546,20 +546,28 @@ function Lista(p: { dia: string; huecos: string[]; zona: string; hora: string | 
           <div key={f} className={`ag-franja ${f === "noche" || f === "madrugada" ? "ag-de-noche" : ""}`}>
             <p className="ag-franja-nombre">
               {p.t.franjas[f]}
-              {(f === "noche" || f === "madrugada") && <span className="ag-franja-aviso"> · {p.t.nocheAviso}</span>}
+              {(f === "noche" || f === "madrugada") && <span className="ag-franja-aviso"> {p.t.nocheAviso}</span>}
             </p>
-            {grupos.get(f)!.map((h) => (
-              <div key={h} className={`ag-hora-fila ${p.hora === h ? "ag-con-boton" : ""}`}>
-                <button type="button" className="ag-hora" aria-pressed={p.hora === h} onClick={() => p.elegir(h)}>
-                  {horaEn(h, p.zona)}
-                </button>
-                {p.hora === h && (
-                  <button type="button" className="ag-boton ag-seguir" onClick={p.seguir} disabled={p.ocupado}>
-                    {p.textoSeguir}
+            <div className="ag-franja-horas">
+              {grupos.get(f)!.flatMap((h, i, lista) => {
+                const boton = (
+                  <button key={h} type="button" className="ag-hora" aria-pressed={p.hora === h} onClick={() => p.elegir(h)}>
+                    {horaEn(h, p.zona)}
                   </button>
-                )}
-              </div>
-            ))}
+                );
+                // Las horas van de dos en dos. «Siguiente» ocupa la fila entera justo debajo de la pareja de la hora elegida,
+                // así el orden de las horas no se rompe.
+                const elegida = p.hora ? lista.indexOf(p.hora) : -1;
+                const finDeFila = elegida % 2 === 0 ? Math.min(elegida + 1, lista.length - 1) : elegida;
+                if (elegida < 0 || i !== finDeFila) return [boton];
+                return [
+                  boton,
+                  <button key="seguir" type="button" className="ag-boton ag-seguir" onClick={p.seguir} disabled={p.ocupado}>
+                    {p.textoSeguir}
+                  </button>,
+                ];
+              })}
+            </div>
           </div>
         ))}
     </div>
@@ -665,7 +673,7 @@ function Confirmada(p: { c: Confirmacion; evento: EventoPublico; zona: string; t
         )}
         <p className="ag-ayuda">{t.teLlega(r.email)}</p>
         {c.enlace_videollamada && (
-          <a className="ag-boton ag-secundario" href={c.enlace_videollamada} target="_blank" rel="noopener noreferrer">
+          <a className="ag-boton" href={c.enlace_videollamada} target="_blank" rel="noopener noreferrer">
             {t.entrar}
           </a>
         )}
