@@ -395,7 +395,12 @@ begin
       coalesce((_p ->> 'margen_antes')::int, 0), coalesce((_p ->> 'margen_despues')::int, 0),
       btrim(_p ->> 'nombre'), lower(btrim(_p ->> 'email')), nullif(btrim(coalesce(_p ->> 'telefono', '')), ''), nullif(_p ->> 'zona', ''),
       coalesce(_p -> 'respuestas', '{}'::jsonb), _p ->> 'gestion_token', nullif(_p ->> 'clave_envio', ''),
-      coalesce((_p ->> 'es_prueba')::boolean, false), coalesce(_p -> 'origen', '{}'::jsonb), nullif(_p ->> 'asignacion', ''),
+      -- De prueba: el correo «+prueba@» o el de alguien del equipo (una persona que atiende o una cuenta del panel). Así
+      -- lo que reserva el equipo para probar nunca suma en las cifras, aunque nadie se acuerde de marcarlo.
+      coalesce((_p ->> 'es_prueba')::boolean, false)
+        or exists (select 1 from public.agenda_closers c where c.email = lower(btrim(_p ->> 'email')))
+        or exists (select 1 from public.agenda_equipo q where q.email = lower(btrim(_p ->> 'email'))),
+      coalesce(_p -> 'origen', '{}'::jsonb), nullif(_p ->> 'asignacion', ''),
       nullif(_p ->> 'reagendada_de', '')::uuid)
     returning id into v_id;
   exception when unique_violation then

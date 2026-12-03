@@ -17,7 +17,7 @@ La primera cuenta admin se crea por SQL ([02-instalar.md](02-instalar.md)). Las 
 
 **Reservas.** La lista se pone al día sola cuando entra o cambia una reserva. Arriba, cuántas llamadas hay por venir, cuántas están sin persona asignada (si alguna) y cuántos correos han fallado esta semana.
 
-- Filtros: Por venir, Sin persona asignada, Pasadas, Canceladas; por evento; buscar por nombre, correo o teléfono; «Con las de prueba» (las hechas con un correo `+prueba`).
+- Filtros: Por venir, Sin persona asignada, Pasadas, Canceladas; por evento; buscar por nombre, correo o teléfono; «Con las de prueba» (las hechas con un correo `+prueba` o con el correo de alguien del equipo).
 - Cada reserva se abre y enseña sus respuestas, de dónde vino (`utm_source`, `utm_campaign`…), su enlace de videollamada y el error de Google si lo hubo.
 - **Asignar o pasar a otra persona**: crea el evento en el calendario de la nueva y lo borra del de la anterior; avisa a las dos.
 - **Cambiar hora**: a cualquier hora, también fuera del horario. Comprueba solo que esa persona no tenga otra llamada que se pise. Mueve el evento de Google y manda el correo «cambio».

@@ -70,7 +70,7 @@ src/app/                     la web de ejemplo
 public/agenda-incrustar.js   para meter la agenda en otras webs
 scripts/local.ts             la agenda entera en tu ordenador (PGlite)
 scripts/token-google.mjs     saca el permiso de Google Calendar
-pruebas/                     64 pruebas contra Postgres (PGlite)
+pruebas/                     65 pruebas contra Postgres (PGlite)
 ```
 
 ## Pruebas

@@ -23,7 +23,7 @@ Se crean y se editan en Panel › **Eventos**. «Nuevo evento» abre el editor v
 | Duración | Minutos de la llamada, de 5 a 480. | 30 |
 | Empieza una cada | Cada cuántos minutos sale una hora. Con 45 de duración y 30 aquí: 10:00, 10:30, 11:00… Vacío: cada duración. | Vacío |
 | Antelación mínima | Nadie puede reservar para dentro de menos tiempo (en horas en el panel). | 1 hora |
-| Días hacia delante | Cuántos días se pueden reservar desde ahora. | 14 |
+| Días hacia delante | Cuántos días se pueden reservar desde ahora. En la agenda de un webinar o un lanzamiento, 3: las llamadas caen el día del directo y los tres siguientes, y los huecos de más del equipo quedan de reserva. | 14 |
 | Margen antes / después | Tiempo libre que necesita la persona antes y después de cada llamada. Se aplica frente a sus citas de Google y frente a sus otras llamadas. | 0 |
 | Máximo de llamadas al día | De este evento, sumando a todo el equipo. Vacío: sin máximo. El máximo de cada persona va en Equipo. | Vacío |
 | Reparto entre el equipo | «Equilibrado»: a quien menos llamadas de este evento tiene por venir. «Al azar»: entre quien está libre. | Al azar |

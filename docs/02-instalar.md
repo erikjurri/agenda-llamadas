@@ -93,4 +93,4 @@ Con todo instalado, en el panel:
 2. **Equipo**: cada persona que atiende llamadas, con su correo, su calendario de Google, su zona y su horario ([10-equipo.md](10-equipo.md)).
 3. **Google Calendar**: comprueba que la agenda lee y escribe el calendario de cada persona ([03-google-calendar.md](03-google-calendar.md#comprobar-que-funciona)).
 4. **Eventos**: crea el primero, elige quién lo atiende y copia su enlace ([08-eventos.md](08-eventos.md)).
-5. **Una reserva de prueba** con un correo tuyo terminado en `+prueba` (`tu-correo+prueba@gmail.com`): recorre todo (evento en Google, Meet, correos) y no suma en las cifras del panel. Cancélala desde el enlace del correo para ver también ese correo.
+5. **Una reserva de prueba** con un correo tuyo terminado en `+prueba` (`tu-correo+prueba@gmail.com`): recorre todo (evento en Google, Meet, correos) y no suma en las cifras del panel. Lo mismo pasa con cualquier reserva hecha con el correo de alguien del equipo (una persona que atiende o una cuenta del panel): la base la marca de prueba sola. Cancélala desde el enlace del correo para ver también ese correo.

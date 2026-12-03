@@ -227,7 +227,8 @@ export function entradaDe(b: Record<string, unknown>): EntradaReserva {
     respuestas: b.respuestas,
     clave_envio: texto(b.clave_envio, 80) || null,
     // Una reserva con un correo como ana+prueba@gmail.com es de prueba: sale en el panel con «Con las de prueba» y no
-    // suma en las cifras. Los correos y el evento de Google salen igual, para probar el recorrido entero.
+    // suma en las cifras. Los correos y el evento de Google salen igual, para probar el recorrido entero. La base marca
+    // también como de prueba la que se hace con el correo de alguien del equipo.
     es_prueba: /\+prueba@/i.test(texto(b.email, 300)),
     origen,
   };

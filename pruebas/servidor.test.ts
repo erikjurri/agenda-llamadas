@@ -108,6 +108,19 @@ describe("la página pública", () => {
     expect(Object.keys(r.cuerpo.errores)).toContain("email");
   });
 
+  it("la reserva hecha con el correo de alguien del equipo queda de prueba sin marcarla, y la de un cliente no", async () => {
+    const MARTES_11 = "2026-12-08T10:00:00.000Z";
+    expect((await ctx.pedir("/reservar", { ...ctx.formulario(1), email: "Admin@Ejemplo.com" })).estado).toBe(200);
+    expect((await ctx.pedir("/reservar", ctx.formulario(2))).estado).toBe(200);
+    expect((await ctx.pedir("/reservar", { ...ctx.formulario(3, MARTES_11), email: "persona2@ejemplo.com" })).estado).toBe(200);
+    const filas = await ctx.pg.query("select email, es_prueba from public.agenda_reservas order by email");
+    expect(filas.rows).toEqual([
+      { email: "admin@ejemplo.com", es_prueba: true },
+      { email: "cliente2@correo.com", es_prueba: false },
+      { email: "persona2@ejemplo.com", es_prueba: true },
+    ]);
+  });
+
   it("una hora que ya no está libre vuelve como «ocupada» (409)", async () => {
     await ctx.pedir("/reservar", ctx.formulario(1));
     await ctx.pedir("/reservar", ctx.formulario(2));
