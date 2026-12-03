@@ -1,0 +1,726 @@
+/* La agenda de llamadas: la página de reservar (.agenda) y el panel (.agp). Todo cuelga de esas dos clases, así no pisa
+   los estilos de la web que la incrusta. Se cambia con las variables --ag-* (docs/07-incrustar.md): por ejemplo,
+   .agenda { --ag-acento: #7a3e9d; } o el color de cada evento en el panel. La letra es la de la web. */
+
+.agenda,
+.agp {
+  --ag-acento: #1f5a96;
+  --ag-tinta: #1d2433;
+  --ag-tinta-2: rgb(29 36 51 / 0.7);
+  --ag-linea: #e2e5ea;
+  --ag-fondo: #ffffff;
+  --ag-suave: #f6f8fb;
+  --ag-noche: #f3f4f7;
+  --ag-error: #b42318;
+  --ag-radio: 8px;
+  --ag-radio-p: 6px;
+  color: var(--ag-tinta);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+.agenda *,
+.agp * {
+  box-sizing: border-box;
+}
+.agenda {
+  max-width: 1060px;
+  margin: 0 auto;
+  font-size: 16px;
+}
+.agenda p {
+  margin: 0;
+}
+/* Con :where() esta regla no pesa nada: cualquier clase de botón (.ag-boton, .agp-boton) pone su propio color. */
+:where(.agenda, .agp) :where(button, input, select, textarea) {
+  font: inherit;
+  color: inherit;
+}
+:where(.agenda, .agp) a {
+  color: var(--ag-acento);
+}
+.agenda :focus-visible,
+.agp :focus-visible {
+  outline: 2px solid var(--ag-acento);
+  outline-offset: 2px;
+}
+
+/* ── La tarjeta ── */
+.ag-tarjeta {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) 1fr;
+  background: var(--ag-fondo);
+  border: 1px solid var(--ag-linea);
+  border-radius: var(--ag-radio);
+  min-height: 520px;
+}
+.ag-lado {
+  padding: 28px 24px;
+  border-right: 1px solid var(--ag-linea);
+}
+.ag-principal {
+  padding: 28px 28px 32px;
+  min-width: 0;
+}
+.ag-estado {
+  padding: 40px 24px;
+  color: var(--ag-tinta-2);
+}
+
+/* ── El evento ── */
+.ag-foto {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  object-fit: cover;
+  margin-bottom: 12px;
+}
+.ag-anfitrion {
+  color: var(--ag-tinta-2);
+  font-size: 14px;
+}
+.ag-nombre {
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 4px 0 12px;
+}
+.ag-detalles {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+  color: var(--ag-tinta-2);
+  font-size: 14px;
+}
+.ag-detalles li + li {
+  margin-top: 2px;
+}
+.ag-descripcion p + p {
+  margin-top: 10px;
+}
+.ag-descripcion {
+  font-size: 15px;
+  white-space: pre-line;
+}
+.ag-elegida {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ag-linea);
+  font-size: 14px;
+}
+.ag-elegida strong::first-letter,
+.ag-cuando strong::first-letter,
+.ag-horas-dia::first-letter {
+  text-transform: uppercase;
+}
+
+/* ── Elegir día y hora ── */
+.ag-titulo {
+  font-size: 19px;
+  font-weight: 600;
+  margin: 0 0 18px;
+  outline: none;
+}
+.ag-elegir {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) 220px;
+  gap: 28px;
+  align-items: start;
+}
+.ag-mes-cabecera {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.ag-mes-nombre {
+  font-weight: 600;
+}
+.ag-mes-nombre::first-letter {
+  text-transform: uppercase;
+}
+.ag-flecha {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--ag-acento);
+}
+.ag-flecha:disabled {
+  visibility: hidden;
+}
+.ag-flecha:not(:disabled):hover {
+  background: var(--ag-suave);
+}
+.ag-rejilla {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  text-align: center;
+}
+.ag-dia-semana {
+  font-size: 14px;
+  color: var(--ag-tinta-2);
+  padding: 4px 0;
+}
+.ag-dia {
+  aspect-ratio: 1;
+  max-width: 44px;
+  width: 100%;
+  margin: 0 auto;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ag-tinta-2);
+  font-size: 16px;
+  opacity: 0.6;
+}
+.ag-dia.ag-libre {
+  opacity: 1;
+  color: var(--ag-acento);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--ag-acento) 9%, transparent);
+  cursor: pointer;
+}
+.ag-dia.ag-libre:hover {
+  background: color-mix(in srgb, var(--ag-acento) 16%, transparent);
+}
+.ag-dia.ag-elegido,
+.ag-dia.ag-elegido:hover {
+  background: var(--ag-acento);
+  color: #fff;
+}
+.ag-zona {
+  display: block;
+  margin-top: 18px;
+  font-size: 14px;
+}
+.ag-zona span {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.ag-zona select {
+  width: 100%;
+  max-width: 340px;
+}
+
+.ag-horas {
+  max-height: 560px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.ag-horas-dia {
+  font-weight: 600;
+  margin-bottom: 10px !important;
+}
+.ag-franja {
+  padding: 8px 0;
+}
+.ag-franja.ag-de-noche {
+  background: var(--ag-noche);
+  border-radius: var(--ag-radio-p);
+  padding: 8px;
+  margin: 4px -8px;
+}
+.ag-franja-nombre {
+  font-size: 14px;
+  color: var(--ag-tinta-2);
+  margin-bottom: 6px !important;
+}
+.ag-franja-aviso {
+  font-size: 14px;
+}
+.ag-hora-fila {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.ag-hora {
+  flex: 1;
+  min-height: 44px;
+  border: 1px solid color-mix(in srgb, var(--ag-acento) 45%, transparent);
+  border-radius: var(--ag-radio-p);
+  background: var(--ag-fondo);
+  color: var(--ag-acento);
+  font-weight: 600;
+  cursor: pointer;
+}
+.ag-hora:hover {
+  border-color: var(--ag-acento);
+}
+.ag-con-boton .ag-hora {
+  background: color-mix(in srgb, var(--ag-tinta) 72%, transparent);
+  border-color: transparent;
+  color: #fff;
+}
+.ag-seguir {
+  flex: 1;
+}
+
+/* ── Botones ── */
+.ag-boton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--ag-acento);
+  border-radius: var(--ag-radio-p);
+  background: var(--ag-acento);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.ag-boton:hover {
+  filter: brightness(1.08);
+}
+.ag-boton:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.ag-secundario {
+  background: var(--ag-fondo);
+  color: var(--ag-acento);
+}
+.ag-peligro {
+  border-color: var(--ag-error);
+  color: var(--ag-error);
+}
+.ag-boton.ag-peligro:not(.ag-secundario) {
+  background: var(--ag-error);
+  color: #fff;
+}
+.ag-volver {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin-bottom: 14px;
+  color: var(--ag-acento);
+  cursor: pointer;
+}
+
+/* ── El formulario ── */
+.ag-form {
+  max-width: 460px;
+}
+.ag-campo {
+  margin: 0 0 18px;
+  border: 0;
+  padding: 0;
+}
+.ag-campo > label:not(.ag-opcion),
+.ag-campo legend {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 6px;
+  padding: 0;
+}
+.agenda input:not([type="radio"]):not([type="checkbox"]),
+.agenda select,
+.agenda textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid #c9ced6;
+  border-radius: var(--ag-radio-p);
+  background: var(--ag-fondo);
+  font-size: 16px;
+}
+.agenda textarea {
+  resize: vertical;
+}
+.ag-telefono {
+  display: grid;
+  grid-template-columns: minmax(120px, 42%) 1fr;
+  gap: 8px;
+}
+.ag-opcion {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 7px 0;
+  cursor: pointer;
+}
+.ag-opcion input {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--ag-acento);
+}
+.ag-otro {
+  margin-top: 6px;
+}
+.ag-ayuda {
+  font-size: 14px;
+  color: var(--ag-tinta-2);
+  margin-top: 4px !important;
+}
+.ag-error {
+  font-size: 14px;
+  color: var(--ag-error);
+  margin-top: 4px !important;
+}
+.ag-con-error input,
+.ag-con-error textarea,
+.ag-con-error select {
+  border-color: var(--ag-error) !important;
+}
+.ag-aviso {
+  padding: 10px 12px;
+  margin-bottom: 16px !important;
+  border-left: 3px solid var(--ag-error);
+  background: #fdf3f2;
+  font-size: 14px;
+}
+.ag-legal {
+  margin-top: 14px;
+  font-size: 14px;
+  color: var(--ag-tinta-2);
+}
+.ag-trampa {
+  position: absolute !important;
+  left: -9999px !important;
+  width: 1px !important;
+  height: 1px !important;
+  opacity: 0 !important;
+}
+
+/* ── Confirmada y gestionar ── */
+.ag-confirmada {
+  display: block;
+  min-height: 0;
+}
+.ag-confirmada-dentro {
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 40px 24px;
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.ag-confirmada .ag-titulo {
+  font-size: 28px;
+  line-height: 1.2;
+}
+.ag-cuando {
+  font-size: 18px;
+}
+.ag-anadir {
+  margin-top: 12px !important;
+  font-weight: 600;
+}
+.ag-calendarios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ag-gestionar {
+  margin-top: 8px !important;
+  font-size: 14px;
+}
+.ag-gestionar a,
+.ag-legal a {
+  color: var(--ag-acento);
+}
+
+/* ── Móvil ── */
+@media (max-width: 760px) {
+  .ag-tarjeta {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+  .ag-lado {
+    border-right: 0;
+    border-bottom: 1px solid var(--ag-linea);
+    padding: 20px 18px;
+  }
+  .ag-principal {
+    padding: 20px 18px 24px;
+  }
+  .ag-elegir {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .ag-horas {
+    max-height: none;
+  }
+  .ag-con-datos .ag-descripcion {
+    display: none;
+  }
+}
+
+/* ══════════════ El panel ══════════════ */
+.agp {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 24px 20px 60px;
+}
+.agp h1 {
+  font-size: 24px;
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+.agp h2 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+.agp h3 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 18px 0 8px;
+}
+.agp p {
+  margin: 0 0 8px;
+}
+.agp-sub {
+  color: var(--ag-tinta-2);
+}
+.agp-pestanas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--ag-linea);
+  margin: 18px 0 22px;
+}
+.agp-pestanas button {
+  border: 0;
+  background: none;
+  padding: 10px 14px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+  color: var(--ag-tinta-2);
+}
+.agp-pestanas button[aria-selected="true"] {
+  color: var(--ag-tinta);
+  border-bottom-color: var(--ag-acento);
+  font-weight: 600;
+}
+.agp-cifras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin: 12px 0 0;
+  font-size: 14px;
+}
+.agp-cifras strong {
+  font-size: 20px;
+  margin-right: 6px;
+}
+.agp-alerta {
+  color: var(--ag-error);
+}
+.agp-bloque {
+  border: 1px solid var(--ag-linea);
+  border-radius: var(--ag-radio);
+  background: var(--ag-fondo);
+  padding: 18px 20px;
+  margin-bottom: 16px;
+}
+.agp-fila {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.agp-entre {
+  justify-content: space-between;
+}
+.agp-tabla {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.agp-tabla th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--ag-tinta-2);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ag-linea);
+}
+.agp-tabla td {
+  padding: 10px;
+  border-bottom: 1px solid var(--ag-linea);
+  vertical-align: top;
+}
+.agp-tabla tr:last-child td {
+  border-bottom: 0;
+}
+.agp-envoltura {
+  overflow-x: auto;
+}
+.agp-boton {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--ag-acento);
+  border-radius: var(--ag-radio-p);
+  background: var(--ag-acento);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+.agp-boton:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.agp-boton.agp-claro {
+  background: var(--ag-fondo);
+  color: var(--ag-acento);
+}
+.agp-boton.agp-peligro {
+  background: var(--ag-fondo);
+  color: var(--ag-error);
+  border-color: var(--ag-error);
+}
+.agp-enlace {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--ag-acento);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.agp-campos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 14px 18px;
+}
+.agp-campo {
+  display: block;
+}
+.agp-campo > span {
+  display: block;
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+.agp-campo small,
+.agp-ayuda {
+  display: block;
+  color: var(--ag-tinta-2);
+  font-size: 13px;
+  margin-top: 4px;
+}
+.agp-ancho {
+  grid-column: 1 / -1;
+}
+.agp input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.agp select,
+.agp textarea {
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid #c9ced6;
+  border-radius: var(--ag-radio-p);
+  background: var(--ag-fondo);
+}
+.agp textarea {
+  resize: vertical;
+}
+.agp-marca {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+  cursor: pointer;
+}
+.agp-marca input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--ag-acento);
+}
+.agp-estado {
+  display: inline-block;
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--ag-suave);
+  color: var(--ag-tinta-2);
+}
+.agp-estado.agp-mal {
+  background: #fdf3f2;
+  color: var(--ag-error);
+}
+.agp-estado.agp-bien {
+  background: #eef7f1;
+  color: #1c6b3c;
+}
+.agp-aviso {
+  padding: 10px 12px;
+  border-left: 3px solid var(--ag-acento);
+  background: var(--ag-suave);
+  margin: 0 0 14px;
+  font-size: 14px;
+}
+.agp-aviso.agp-mal {
+  border-left-color: var(--ag-error);
+  background: #fdf3f2;
+}
+.agp-semana {
+  display: grid;
+  gap: 8px;
+}
+.agp-dia {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 10px;
+  align-items: start;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--ag-linea);
+}
+.agp-franjas {
+  display: grid;
+  gap: 6px;
+}
+.agp-franja {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.agp-franja input[type="time"] {
+  width: 120px !important;
+}
+.agp-pregunta {
+  border-top: 1px solid var(--ag-linea);
+  padding: 16px 0 6px;
+}
+.agp-correo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+}
+.agp-vista {
+  border: 1px solid var(--ag-linea);
+  border-radius: var(--ag-radio-p);
+  padding: 14px;
+  background: var(--ag-suave);
+  font-size: 14px;
+  overflow: auto;
+}
+.agp-codigo {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 13px;
+  background: var(--ag-suave);
+  border: 1px solid var(--ag-linea);
+  border-radius: var(--ag-radio-p);
+  padding: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+@media (max-width: 760px) {
+  .agp-correo {
+    grid-template-columns: 1fr;
+  }
+  .agp-dia {
+    grid-template-columns: 1fr;
+  }
+}

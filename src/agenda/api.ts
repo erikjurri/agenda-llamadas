@@ -1,0 +1,105 @@
+// Cómo habla la página con las funciones de la agenda. Sin dependencias: fetch y JSON.
+import type { DiaLibre } from "../../supabase/functions/_compartido/disponibilidad.ts";
+import type { EventoPublico } from "../../supabase/functions/_compartido/tipos.ts";
+
+export type Horas = { ok: true; evento: EventoPublico; dias: DiaLibre[] } | { ok: false; motivo: "no_existe" | "cerrado" | "demasiadas" | "error"; evento?: EventoPublico };
+
+export type Confirmacion = {
+  ok: true;
+  reserva: { inicio: string; fin: string; zona: string | null; nombre: string; email: string; telefono: string | null };
+  closer: { nombre: string; foto_url: string | null } | null;
+  enlace_videollamada: string | null;
+  token: string;
+  redirigir_url: string | null;
+};
+
+export type Rechazo = { ok: false; motivo: "no_existe" | "cerrado" | "ocupada" | "datos" | "no_se_puede_cambiar" | "demasiadas" | "error" | "red"; errores?: Record<string, string> | null };
+
+export type Gestion =
+  | {
+      ok: true;
+      slug: string;
+      estado: "reservada" | "cancelada" | "pasada";
+      evento: EventoPublico;
+      inicio: string;
+      fin: string;
+      zona: string | null;
+      nombre: string;
+      email: string;
+      closer: string | null;
+      enlace_videollamada: string | null;
+      se_puede_cambiar: boolean;
+    }
+  | { ok: false; motivo: string };
+
+export type DatosReserva = {
+  evento: string;
+  inicio: string;
+  nombre: string;
+  email: string;
+  prefijo?: string;
+  numero?: string;
+  zona: string;
+  respuestas: Record<string, string | string[]>;
+  clave_envio: string;
+  origen?: Record<string, string>;
+  /** El campo trampa: siempre vacío. */
+  web_site?: string;
+};
+
+export type OpcionesApi = {
+  /** La dirección de las funciones: https://xxxx.supabase.co/functions/v1 (o /functions/v1 con el servidor local). */
+  funciones: string;
+  /** La clave pública (anon) de Supabase: la pasarela de Supabase la pide en cada llamada. */
+  claveAnon?: string;
+  /** Para el panel: el token de la sesión de quien entra (supabase.auth.getSession()). */
+  sesion?: () => Promise<string | null>;
+  /** Solo en el servidor local: el correo con el que se entra al panel sin Supabase Auth. */
+  correoLocal?: () => string | null;
+};
+
+export type AgendaApi = ReturnType<typeof crearApi>;
+
+export function crearApi(o: OpcionesApi) {
+  const base = o.funciones.replace(/\/$/, "");
+  const cabeceras = (extra: Record<string, string> = {}): Record<string, string> => ({
+    ...(o.claveAnon ? { apikey: o.claveAnon, Authorization: `Bearer ${o.claveAnon}` } : {}),
+    ...extra,
+  });
+
+  async function pedir<T>(ruta: string, init: RequestInit = {}): Promise<T> {
+    let r: Response;
+    try {
+      r = await fetch(`${base}${ruta}`, init);
+    } catch {
+      return { ok: false, motivo: "red" } as T;
+    }
+    try {
+      return (await r.json()) as T;
+    } catch {
+      return { ok: false, motivo: r.status === 429 ? "demasiadas" : "error" } as T;
+    }
+  }
+  const post = <T>(ruta: string, cuerpo: unknown, extra: Record<string, string> = {}) =>
+    pedir<T>(ruta, { method: "POST", headers: cabeceras({ "Content-Type": "application/json", ...extra }), body: JSON.stringify(cuerpo) });
+
+  return {
+    horas: (evento: string) => pedir<Horas>(`/agenda/horas?evento=${encodeURIComponent(evento)}`, { headers: cabeceras() }),
+    reservar: (d: DatosReserva) => post<Confirmacion | Rechazo>("/agenda/reservar", d),
+    gestion: (token: string) => pedir<Gestion>(`/agenda/gestionar?r=${encodeURIComponent(token)}`, { headers: cabeceras() }),
+    cambiar: (token: string, inicio: string, zona: string, clave_envio: string) => post<Confirmacion | Rechazo>("/agenda/cambiar", { r: token, inicio, zona, clave_envio }),
+    cancelar: (token: string, motivo: string) => post<{ ok: boolean; motivo?: string }>("/agenda/cancelar", { r: token, motivo }),
+    ics: (token: string) => `${base}/agenda/ics?r=${encodeURIComponent(token)}`,
+    /** El panel: cada acción con la sesión de quien entra. */
+    async panel<T = Record<string, unknown>>(accion: string, datos: Record<string, unknown> = {}): Promise<T & { ok: boolean; error?: string }> {
+      const token = (await o.sesion?.()) ?? null;
+      const local = o.correoLocal?.() ?? null;
+      const extra: Record<string, string> = {};
+      if (token) extra.Authorization = `Bearer ${token}`;
+      if (local) extra["x-agenda-local-email"] = local;
+      const r = await post<T & { ok: boolean; error?: string; motivo?: string }>("/agenda-panel", { accion, ...datos }, extra);
+      if (!r.ok && !r.error && r.motivo === "red") return { ...r, error: "No hay conexión con el servidor de la agenda." };
+      return r;
+    },
+  };
+}

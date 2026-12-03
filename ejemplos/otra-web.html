@@ -1,0 +1,14 @@
+<!--
+  La agenda dentro de una web que no es de React (WordPress, Webflow, Wix, Framer, Systeme…).
+  Pega esto en un bloque HTML. Cambia «diagnostico» por el enlace de tu evento y https://tuweb.com por la web donde
+  está instalada la página de reservar.
+-->
+<div data-agenda="diagnostico"></div>
+<script src="https://tuweb.com/agenda-incrustar.js" data-web="https://tuweb.com" async></script>
+
+<script>
+  // Opcional: el píxel de Meta al reservar. e.detail lleva el evento y la hora, sin datos de la persona.
+  window.addEventListener("agenda:reservada", function () {
+    if (window.fbq) fbq("track", "Schedule");
+  });
+</script>

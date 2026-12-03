@@ -1,0 +1,96 @@
+# 2. Instalar
+
+Hay tres caminos. Los tres terminan igual: una página `https://tuweb.com/reservar/<evento>`, un panel en `https://tuweb.com/panel` y las tres funciones en Supabase.
+
+- **A. En tu ordenador, para probarla** (sin cuentas, en dos minutos).
+- **B. En un proyecto de Lovable** (Lovable Cloud). Si lo hace Claude Code o el agente de Lovable, que siga [AGENTS.md](../AGENTS.md).
+- **C. En un proyecto propio de React con Supabase.**
+
+Si tu web no es de React (WordPress, Webflow, Wix, Framer, Systeme…), instala la agenda con B o C en un proyecto aparte y métela en tu web con dos líneas: [07-incrustar.md](07-incrustar.md).
+
+## A. En tu ordenador
+
+Necesitas Node 20 o más nuevo.
+
+```bash
+npm install
+npm run local    # terminal 1: la base y las funciones en http://localhost:8787
+npm run dev      # terminal 2: la web en http://localhost:5173
+```
+
+- Reservar: http://localhost:5173/reservar/llamada
+- Panel: http://localhost:5173/panel (entra con `admin@ejemplo.com`, o con `persona1@ejemplo.com` para ver el panel de una persona del equipo)
+- Correos enviados: http://localhost:5173/functions/v1/local/correos
+
+La base es Postgres (PGlite, guardada en `.local/datos`) con la misma migración que en Supabase. Google Calendar es de mentira: los eventos y los Meet son inventados. Para probar con tu Google Calendar, copia `.env.example` a `.env` y rellena las tres variables `GOOGLE_*` ([03-google-calendar.md](03-google-calendar.md)). Para empezar de cero, borra la carpeta `.local`.
+
+## B. En un proyecto de Lovable
+
+Lovable Cloud es Supabase por debajo, así que la agenda entra tal cual. Lo más barato en créditos es hacerlo por GitHub (con el proyecto de Lovable conectado a su repositorio) y usar el chat de Lovable solo para lo que GitHub no puede hacer.
+
+1. **Copia los archivos** al repositorio del proyecto:
+   - `supabase/migrations/20261204000000_agenda.sql` → `supabase/migrations/`
+   - `supabase/functions/_compartido/`, `agenda/`, `agenda-panel/` y `agenda-correos/` → `supabase/functions/`
+   - Los tres bloques de `supabase/config.toml` → al final del `supabase/config.toml` del proyecto (no lo sustituyas: el de Lovable lleva el id del proyecto)
+   - `src/agenda/` → `src/agenda/`
+   - `public/agenda-incrustar.js` → `public/` (solo si vas a incrustarla en otra web)
+2. **Conecta la agenda con el cliente de Supabase del proyecto.** En `src/agenda/conexion.ts`, cambia `createClient(...)` por el cliente que ya trae Lovable:
+   ```ts
+   import { supabase } from "@/integrations/supabase/client";
+   ```
+   y quita la parte de `LOCAL` (en Lovable no hace falta). El archivo final está en [AGENTS.md](../AGENTS.md#3-la-conexión).
+3. **Las rutas.** Añade las tres páginas al enrutador del proyecto ([07-incrustar.md](07-incrustar.md#en-tu-proyecto-de-react)).
+4. **Aplica la migración.** Pide en el chat de Lovable: «Aplica la migración supabase/migrations/20261204000000_agenda.sql tal cual, sin cambiarla». Lovable te pedirá que la apruebes.
+5. **Los secretos**, en Cloud › Secrets (la lista, más abajo).
+6. **Google Calendar**: la forma A de [03-google-calendar.md](03-google-calendar.md) (OAuth propio) o el conector de Google Calendar de Lovable (forma B).
+7. **La cola de correos**: ejecuta `supabase/cron.sql` (con tus dos valores) desde el chat de Lovable: «Ejecuta este SQL una vez».
+8. **La primera cuenta del panel**, también por SQL, con tu correo:
+   ```sql
+   insert into public.agenda_equipo (email, rol) values ('tu-correo@tudominio.com', 'admin') on conflict (email) do update set rol = 'admin';
+   ```
+9. **Publica** el proyecto en Lovable, entra en `/panel` y sigue con [la puesta en marcha](#la-puesta-en-marcha).
+
+## C. En un proyecto propio de React con Supabase
+
+Lo mismo que en B, con la CLI de Supabase:
+
+```bash
+supabase link --project-ref TU-PROYECTO
+supabase db push                       # aplica la migración
+supabase functions deploy agenda --no-verify-jwt
+supabase functions deploy agenda-panel --no-verify-jwt
+supabase functions deploy agenda-correos --no-verify-jwt
+supabase secrets set AGENDA_WEB=https://tuweb.com AGENDA_CRON_CLAVE=$(openssl rand -hex 32) ...
+```
+
+Después, `supabase/cron.sql` y la primera cuenta del panel en el editor de SQL, y las rutas en tu web. `src/agenda/conexion.ts` lee `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` (o `VITE_SUPABASE_ANON_KEY`).
+
+En Supabase › Authentication › URL Configuration, añade `https://tuweb.com/panel` a las direcciones de vuelta: el panel entra con un enlace al correo y vuelve ahí.
+
+## Los secretos
+
+Van en los secretos de las funciones (Supabase: Project Settings › Edge Functions › Secrets; Lovable: Cloud › Secrets). `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` ya existen en cualquier proyecto.
+
+| Secreto | Qué es | ¿Obligatorio? |
+|---|---|---|
+| `AGENDA_WEB` | La dirección pública de tu web, `https://tuweb.com`. Los enlaces de los correos salen de aquí hasta que la pongas en Panel › Ajustes. | Sí |
+| `AGENDA_CRON_CLAVE` | Un texto largo al azar (por ejemplo, 64 letras y números). El mismo va en `supabase/cron.sql`. Sin él, nadie puede llamar a la cola de correos. | Sí |
+| `AGENDA_ORIGENES` | Las webs que pueden llamar a las funciones, separadas por comas: `https://tuweb.com,https://www.tuweb.com`. Vacío: cualquiera. | Recomendado |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | Google Calendar con OAuth propio. | Una de las dos formas |
+| `LOVABLE_API_KEY`, `GOOGLE_CALENDAR_API_KEY` | Google Calendar con el conector de Lovable. Los pone Lovable al conectarlo. | Una de las dos formas |
+| `CORREO_PROVEEDOR` | `resend`, `brevo` o `consola` (los correos solo se apuntan en el registro). | Sí |
+| `CORREO_REMITENTE` | `Tu Negocio <agenda@tudominio.com>`, de un dominio verificado en el proveedor. | Sí |
+| `RESEND_API_KEY` o `BREVO_API_KEY` | La clave del proveedor. | Sí |
+| `AGENDA_FUNCIONES` | La dirección de las funciones si no es la de siempre (`SUPABASE_URL/functions/v1`). | No |
+
+Sin Google, la agenda funciona con los horarios y las reservas, sin eventos ni Meet. Sin proveedor de correo, las reservas se hacen y los correos se quedan en la cola hasta que lo pongas.
+
+## La puesta en marcha
+
+Con todo instalado, en el panel:
+
+1. **Ajustes**: el nombre del negocio, la web, la ruta de reservar (`/reservar`), a qué correo responden las personas y la firma de los correos.
+2. **Equipo**: cada persona que atiende llamadas, con su correo, su calendario de Google, su zona y su horario ([10-equipo.md](10-equipo.md)).
+3. **Google Calendar**: comprueba que la agenda lee y escribe el calendario de cada persona ([03-google-calendar.md](03-google-calendar.md#comprobar-que-funciona)).
+4. **Eventos**: crea el primero, elige quién lo atiende y copia su enlace ([08-eventos.md](08-eventos.md)).
+5. **Una reserva de prueba** con un correo tuyo terminado en `+prueba` (`tu-correo+prueba@gmail.com`): recorre todo (evento en Google, Meet, correos) y no suma en las cifras del panel. Cancélala desde el enlace del correo para ver también ese correo.

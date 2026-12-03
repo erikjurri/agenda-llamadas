@@ -1,0 +1,14 @@
+# Solo lo que necesita la agenda. Si tu proyecto ya tiene un supabase/config.toml (Lovable Cloud lo trae), añade estos
+# tres bloques al tuyo en lugar de copiar este archivo.
+#
+# verify_jwt = false: las tres funciones comprueban quién llama por su cuenta. La pública no pide sesión (la usa
+# cualquiera que reserva), el panel comprueba la sesión de Supabase Auth y el equipo, y la de correos pide AGENDA_CRON_CLAVE.
+
+[functions.agenda]
+verify_jwt = false
+
+[functions.agenda-panel]
+verify_jwt = false
+
+[functions.agenda-correos]
+verify_jwt = false
