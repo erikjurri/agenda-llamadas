@@ -427,7 +427,7 @@ export function sigueValiendo(
 
 // ---------- El envío ----------
 
-export type Envio = { para: string; nombre?: string; asunto: string; texto: string; html: string; responderA?: string | null; clave: string };
+export type Envio = { para: string; nombre?: string | undefined; asunto: string; texto: string; html: string; responderA?: string | null; clave: string };
 
 export interface Cartero {
   nombre: string;

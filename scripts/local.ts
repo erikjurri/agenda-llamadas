@@ -16,8 +16,8 @@ import type { Deps } from "../supabase/functions/_compartido/reservar.ts";
 import { enviarCorreos, servidorCorreos, servidorPanel, servidorPublico } from "../supabase/functions/_compartido/servidor.ts";
 import { GoogleDeMentira, SEMANA_LABORAL } from "../pruebas/ayuda.ts";
 
-const PUERTO = Number(process.env.PUERTO ?? 8787);
-const WEB = process.env.AGENDA_WEB ?? "http://localhost:5173";
+const PUERTO = Number(process.env["PUERTO"] ?? 8787);
+const WEB = process.env["AGENDA_WEB"] ?? "http://localhost:5173";
 
 // Los secretos de .env, si existe (sin dependencias: líneas CLAVE=valor).
 if (existsSync(".env")) {
@@ -112,7 +112,7 @@ async function aRequest(req: IncomingMessage, url: URL): Promise<Request> {
   for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") cabeceras.set(k, v);
   cabeceras.set("x-forwarded-for", req.socket.remoteAddress ?? "local");
   const conCuerpo = req.method !== "GET" && req.method !== "HEAD";
-  return new Request(url, { method: req.method, headers: cabeceras, ...(conCuerpo ? { body: Buffer.concat(trozos) } : {}) });
+  return new Request(url, { method: req.method ?? "GET", headers: cabeceras, ...(conCuerpo ? { body: Buffer.concat(trozos) } : {}) });
 }
 
 function verCorreos(res: ServerResponse) {

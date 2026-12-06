@@ -122,10 +122,10 @@ export function transporteLovable(claves: { lovable: string; conexion: string })
 
 /** El transporte que dicen los secretos del proyecto, o null si no hay ninguno. Primero OAuth propio; después Lovable. */
 export function transporteDeEntorno(env: Record<string, string | undefined>, pedir?: Fetch): Transporte | null {
-  if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.GOOGLE_REFRESH_TOKEN) {
-    return transporteOAuth({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, refreshToken: env.GOOGLE_REFRESH_TOKEN }, pedir);
+  if (env["GOOGLE_CLIENT_ID"] && env["GOOGLE_CLIENT_SECRET"] && env["GOOGLE_REFRESH_TOKEN"]) {
+    return transporteOAuth({ clientId: env["GOOGLE_CLIENT_ID"], clientSecret: env["GOOGLE_CLIENT_SECRET"], refreshToken: env["GOOGLE_REFRESH_TOKEN"] }, pedir);
   }
-  if (env.LOVABLE_API_KEY && env.GOOGLE_CALENDAR_API_KEY) return transporteLovable({ lovable: env.LOVABLE_API_KEY, conexion: env.GOOGLE_CALENDAR_API_KEY });
+  if (env["LOVABLE_API_KEY"] && env["GOOGLE_CALENDAR_API_KEY"]) return transporteLovable({ lovable: env["LOVABLE_API_KEY"], conexion: env["GOOGLE_CALENDAR_API_KEY"] });
   return null;
 }
 

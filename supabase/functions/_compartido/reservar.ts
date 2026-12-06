@@ -218,21 +218,21 @@ export type ResultadoReserva =
 export function comprobarDatos(evento: Evento, e: EntradaReserva, cambio?: { telefono: string | null }): { ok: true; nombre: string; email: string; telefono: string | null; respuestas: Record<string, string | string[]> } | { ok: false; errores: Record<string, string> } {
   const errores: Record<string, string> = {};
   const nombre = limpiarTexto(e.nombre ?? "", LIMITES.nombre);
-  if (nombre.length < 2) errores.nombre = "Escribe tu nombre.";
+  if (nombre.length < 2) errores["nombre"] = "Escribe tu nombre.";
   const email = (e.email ?? "").trim().toLowerCase();
-  if (!correoValido(email)) errores.email = "Revisa el correo: ahí te llega la confirmación.";
+  if (!correoValido(email)) errores["email"] = "Revisa el correo: ahí te llega la confirmación.";
   let telefono: string | null = null;
   const numero = (e.numero ?? "").trim();
   const prefijo = (e.prefijo ?? "").trim();
   if (evento.telefono !== "no" && (numero || evento.telefono === "obligatorio")) {
-    if (!prefijoValido(prefijo)) errores.telefono = "Elige el prefijo de tu país.";
-    else if (!numeroValido(numero)) errores.telefono = "Revisa el número: de 6 a 15 cifras, sin el prefijo.";
+    if (!prefijoValido(prefijo)) errores["telefono"] = "Elige el prefijo de tu país.";
+    else if (!numeroValido(numero)) errores["telefono"] = "Revisa el número: de 6 a 15 cifras, sin el prefijo.";
     else telefono = telefonoCompleto(prefijo, numero);
   }
   // Cambiar de hora no pide nada nuevo: si el teléfono pasó a ser obligatorio después de reservar, o el que había ya no
   // se lee bien, se queda el que tenía.
-  if (cambio && errores.telefono) {
-    delete errores.telefono;
+  if (cambio && errores["telefono"]) {
+    delete errores["telefono"];
     telefono = cambio.telefono;
   }
   const r = validarRespuestas(evento.preguntas, e.respuestas, { cambio: !!cambio });

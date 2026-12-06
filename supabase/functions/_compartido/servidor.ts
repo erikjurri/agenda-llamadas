@@ -148,8 +148,8 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
       if (req.method === "POST" && ruta === "/reservar") {
         const b = await cuerpoDe(req);
         // El campo trampa: invisible para las personas, los robots lo rellenan.
-        if (texto(b.web_site)) return json(req, o, { ok: false, motivo: "error" }, 400);
-        if (!esSlug(b.evento)) return json(req, o, { ok: false, motivo: "no_existe" }, 404);
+        if (texto(b["web_site"])) return json(req, o, { ok: false, motivo: "error" }, 400);
+        if (!esSlug(b["evento"])) return json(req, o, { ok: false, motivo: "no_existe" }, 404);
         return await intentar(req, entradaDe(b), null);
       }
 
@@ -161,7 +161,7 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
 
       if (req.method === "POST" && ruta === "/cambiar") {
         const b = await cuerpoDe(req);
-        const c = await leerPorToken(b.r);
+        const c = await leerPorToken(b["r"]);
         if (!c) return json(req, o, { ok: false, motivo: "no_existe" }, 404);
         const r = c.reserva;
         const [prefijo, ...resto] = (r.telefono ?? "").split(" ");
@@ -169,14 +169,14 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
           req,
           {
             slug: c.evento.slug,
-            inicio: texto(b.inicio, 40),
+            inicio: texto(b["inicio"], 40),
             nombre: r.nombre,
             email: r.email,
             prefijo: prefijo ?? null,
             numero: resto.join(" ") || null,
-            zona: texto(b.zona, 60) || r.zona,
+            zona: texto(b["zona"], 60) || r.zona,
             respuestas: r.respuestas,
-            clave_envio: texto(b.clave_envio, 80) || null,
+            clave_envio: texto(b["clave_envio"], 80) || null,
             es_prueba: r.es_prueba,
             origen: r.origen,
           },
@@ -186,9 +186,9 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
 
       if (req.method === "POST" && ruta === "/cancelar") {
         const b = await cuerpoDe(req);
-        const c = await leerPorToken(b.r);
+        const c = await leerPorToken(b["r"]);
         if (!c) return json(req, o, { ok: false, motivo: "no_existe" }, 404);
-        const r = await cancelar(deps, c, "persona", texto(b.motivo));
+        const r = await cancelar(deps, c, "persona", texto(b["motivo"]));
         return json(req, o, r, r.ok ? 200 : 409);
       }
 
@@ -217,25 +217,25 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
 /** El cuerpo del formulario, como lo pide reservar(). */
 export function entradaDe(b: Record<string, unknown>): EntradaReserva {
   const origen: Record<string, string> = {};
-  if (b.origen && typeof b.origen === "object") {
-    for (const [k, v] of Object.entries(b.origen as Record<string, unknown>).slice(0, 12)) {
+  if (b["origen"] && typeof b["origen"] === "object") {
+    for (const [k, v] of Object.entries(b["origen"] as Record<string, unknown>).slice(0, 12)) {
       if (/^[a-z_]{1,40}$/.test(k) && typeof v === "string") origen[k] = v.slice(0, 200);
     }
   }
   return {
-    slug: texto(b.evento, 60),
-    inicio: texto(b.inicio, 40),
-    nombre: texto(b.nombre, 200),
-    email: texto(b.email, 300),
-    prefijo: texto(b.prefijo, 6) || null,
-    numero: texto(b.numero, 30) || null,
-    zona: texto(b.zona, 60) || null,
-    respuestas: b.respuestas,
-    clave_envio: texto(b.clave_envio, 80) || null,
+    slug: texto(b["evento"], 60),
+    inicio: texto(b["inicio"], 40),
+    nombre: texto(b["nombre"], 200),
+    email: texto(b["email"], 300),
+    prefijo: texto(b["prefijo"], 6) || null,
+    numero: texto(b["numero"], 30) || null,
+    zona: texto(b["zona"], 60) || null,
+    respuestas: b["respuestas"],
+    clave_envio: texto(b["clave_envio"], 80) || null,
     // Una reserva con un correo como ana+prueba@gmail.com es de prueba: sale en el panel con «Con las de prueba» y no
     // suma en las cifras. Los correos y el evento de Google salen igual, para probar el recorrido entero. La base marca
     // también como de prueba la que se hace con el correo de alguien del equipo.
-    es_prueba: /\+prueba@/i.test(texto(b.email, 300)),
+    es_prueba: /\+prueba@/i.test(texto(b["email"], 300)),
     origen,
   };
 }
@@ -253,11 +253,11 @@ export function icsDe(c: ReservaConContexto, deps: Pick<Deps, "funciones" | "web
   return textoIcs({
     uid: r.id,
     dominio,
-    titulo: `${c.evento.nombre}${v.con_closer}`,
+    titulo: `${c.evento.nombre}${v["con_closer"]}`,
     inicio: new Date(r.inicio),
     fin: new Date(r.fin),
-    detalles: [v.enlace_videollamada ? `Videollamada: ${v.enlace_videollamada}` : "", `Cambiar o cancelar: ${v.enlace_gestion}`].filter(Boolean).join("\n"),
-    lugar: v.enlace_videollamada || (c.evento.ubicacion === "presencial" ? c.evento.ubicacion_detalle : null),
+    detalles: [v["enlace_videollamada"] ? `Videollamada: ${v["enlace_videollamada"]}` : "", `Cambiar o cancelar: ${v["enlace_gestion"]}`].filter(Boolean).join("\n"),
+    lugar: v["enlace_videollamada"] || (c.evento.ubicacion === "presencial" ? c.evento.ubicacion_detalle : null),
     cancelada: r.estado === "cancelada",
   });
 }
@@ -296,7 +296,7 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
     const rol = (await rpc("agenda_rol", { email, ...(typeof quien === "string" ? {} : { usuario_id: quien.usuario_id }) })) as Rol | null;
     if (!rol) return json(req, o, { ok: false, error: "Tu cuenta no está en el equipo de la agenda. Pide a una persona admin que te añada." }, 403);
     const b = await cuerpoDe(req);
-    const accion = texto(b.accion, 40);
+    const accion = texto(b["accion"], 40);
     if (rol.rol === "closer" && !SOLO_CLOSER.has(accion)) return json(req, o, { ok: false, error: "Eso solo lo puede hacer una persona admin." }, 403);
     const ok = (cuerpo: unknown) => json(req, o, cuerpo);
     try {
@@ -304,60 +304,60 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
         case "todo": {
           const todo = (await rpc("agenda_panel", {})) as Record<string, unknown>;
           if (rol.rol === "closer") {
-            const closers = (todo.closers as { id: string }[]).filter((c) => c.id === rol.closer_id);
+            const closers = (todo["closers"] as { id: string }[]).filter((c) => c.id === rol.closer_id);
             return ok({ ok: true, rol, ...todo, closers, equipo: [] });
           }
           return ok({ ok: true, rol, ...todo });
         }
         case "evento_guardar": {
-          const zonaMala = zonaMalaDe((b.evento as { zona?: unknown } | null | undefined)?.zona);
+          const zonaMala = zonaMalaDe((b["evento"] as { zona?: unknown } | null | undefined)?.zona);
           if (zonaMala) return ok({ ok: false, error: zonaMala });
           deps.cache?.olvidar("ocupado|");
-          return ok(await rpc("agenda_evento_guardar", { evento: b.evento, ...(Array.isArray(b.closers) ? { closers: b.closers } : {}) }));
+          return ok(await rpc("agenda_evento_guardar", { evento: b["evento"], ...(Array.isArray(b["closers"]) ? { closers: b["closers"] } : {}) }));
         }
         case "evento_borrar":
-          return ok(await rpc("agenda_evento_borrar", { id: b.id }));
+          return ok(await rpc("agenda_evento_borrar", { id: b["id"] }));
         case "evento_duplicar":
-          return ok(await rpc("agenda_evento_duplicar", { id: b.id }));
+          return ok(await rpc("agenda_evento_duplicar", { id: b["id"] }));
         case "closer_guardar": {
-          const zonaMala = zonaMalaDe((b.closer as { zona?: unknown } | null | undefined)?.zona);
+          const zonaMala = zonaMalaDe((b["closer"] as { zona?: unknown } | null | undefined)?.zona);
           if (zonaMala) return ok({ ok: false, error: zonaMala });
           deps.cache?.olvidar("");
-          return ok(await rpc("agenda_closer_guardar", { closer: b.closer, horario: b.horario ?? {}, ...(Array.isArray(b.eventos) ? { eventos: b.eventos } : {}) }));
+          return ok(await rpc("agenda_closer_guardar", { closer: b["closer"], horario: b["horario"] ?? {}, ...(Array.isArray(b["eventos"]) ? { eventos: b["eventos"] } : {}) }));
         }
         case "closer_borrar":
-          return ok(await rpc("agenda_closer_borrar", { id: b.id }));
+          return ok(await rpc("agenda_closer_borrar", { id: b["id"] }));
         case "mis_horas": {
           if (!rol.closer_id) return ok({ ok: false, error: "Tu correo no coincide con el de ninguna persona del equipo." });
-          const zonaMala = zonaMalaDe(b.zona);
+          const zonaMala = zonaMalaDe(b["zona"]);
           if (zonaMala) return ok({ ok: false, error: zonaMala });
-          return ok(await rpc("agenda_mis_horas_guardar", { closer_id: rol.closer_id, horario: b.horario ?? {}, zona: b.zona ?? null }));
+          return ok(await rpc("agenda_mis_horas_guardar", { closer_id: rol.closer_id, horario: b["horario"] ?? {}, zona: b["zona"] ?? null }));
         }
         case "equipo_guardar": {
-          const quitar = b.quitar === true;
+          const quitar = b["quitar"] === true;
           // Al dar de alta, la cuenta de esa persona se ata a su correo: solo su usuario entra con él.
-          const usuario = !quitar && o.vincular && typeof b.email === "string" ? await o.vincular(b.email.trim().toLowerCase()).catch(() => null) : null;
-          return ok(await rpc("agenda_equipo_guardar", { email: b.email, rol: b.rol, quitar, ...(usuario ? { usuario_id: usuario } : {}) }));
+          const usuario = !quitar && o.vincular && typeof b["email"] === "string" ? await o.vincular(b["email"].trim().toLowerCase()).catch(() => null) : null;
+          return ok(await rpc("agenda_equipo_guardar", { email: b["email"], rol: b["rol"], quitar, ...(usuario ? { usuario_id: usuario } : {}) }));
         }
         case "ajustes_guardar":
-          return ok(await rpc("agenda_ajustes_guardar", b.ajustes ?? {}));
+          return ok(await rpc("agenda_ajustes_guardar", b["ajustes"] ?? {}));
         case "reservas":
           return ok({
             ok: true,
             reservas: await rpc("agenda_panel_reservas", {
-              filtro: b.filtro,
-              evento_id: b.evento_id,
-              busca: texto(b.busca, 100),
-              pruebas: b.pruebas === true,
-              closer_id: rol.rol === "closer" ? rol.closer_id : b.closer_id,
+              filtro: b["filtro"],
+              evento_id: b["evento_id"],
+              busca: texto(b["busca"], 100),
+              pruebas: b["pruebas"] === true,
+              closer_id: rol.rol === "closer" ? rol.closer_id : b["closer_id"],
               // Una persona del equipo solo ve sus llamadas; si su cuenta no tiene ficha, no ve ninguna.
               solo_mias: rol.rol === "closer",
             }),
           });
         case "reserva_asignar": {
-          const c = await reservaDe(b.id);
+          const c = await reservaDe(b["id"]);
           if (!c) return ok({ ok: false, error: "Esa reserva ya no existe." });
-          const nuevo = b.closer_id === null ? null : esUuid(b.closer_id) ? b.closer_id : undefined;
+          const nuevo = b["closer_id"] === null ? null : esUuid(b["closer_id"]) ? b["closer_id"] : undefined;
           if (nuevo === undefined) return ok({ ok: false, error: "Elige a una persona del equipo." });
           const antes = c.reserva.asignacion === "asignada" ? c.closer : null;
           const cambio = (await rpc("agenda_reserva_actualizar", { id: c.reserva.id, si_estado: "reservada", campos: { closer_id: nuevo, asignacion: "asignando" } })) as { ok: boolean; repetida?: boolean };
@@ -373,9 +373,9 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
           return ok({ ok: hecho.hecho !== "error", resultado: hecho, error: hecho.error ?? null });
         }
         case "reserva_cambiar_hora": {
-          const c = await reservaDe(b.id);
+          const c = await reservaDe(b["id"]);
           if (!c) return ok({ ok: false, error: "Esa reserva ya no existe." });
-          const inicio = new Date(texto(b.inicio, 40));
+          const inicio = new Date(texto(b["inicio"], 40));
           if (Number.isNaN(inicio.getTime())) return ok({ ok: false, error: "Esa hora no es válida." });
           const fin = new Date(inicio.getTime() + c.evento.minutos * MINUTO);
           const cambio = (await rpc("agenda_reserva_actualizar", { id: c.reserva.id, si_estado: "reservada", campos: { inicio: inicio.toISOString(), fin: fin.toISOString() } })) as { ok: boolean; repetida?: boolean };
@@ -389,15 +389,15 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
           return ok({ ok: hecho.hecho !== "error", resultado: hecho, error: hecho.error ?? null });
         }
         case "reserva_cancelar": {
-          const c = await reservaDe(b.id);
+          const c = await reservaDe(b["id"]);
           if (!c) return ok({ ok: false, error: "Esa reserva ya no existe." });
-          return ok(await cancelar(deps, c, "equipo", texto(b.motivo)));
+          return ok(await cancelar(deps, c, "equipo", texto(b["motivo"])));
         }
         case "reserva_resultado": {
-          const c = await reservaDe(b.id);
+          const c = await reservaDe(b["id"]);
           if (!c) return ok({ ok: false, error: "Esa reserva ya no existe." });
           if (rol.rol === "closer" && (!rol.closer_id || c.reserva.closer_id !== rol.closer_id)) return ok({ ok: false, error: "Esa llamada no es tuya." });
-          const resultado = b.resultado === "asistio" || b.resultado === "no_vino" ? b.resultado : null;
+          const resultado = b["resultado"] === "asistio" || b["resultado"] === "no_vino" ? b["resultado"] : null;
           await deps.base.actualizar(c.reserva.id, { resultado });
           if (resultado === "no_vino") {
             const fila = correosDeSuceso("no_vino", c.reserva, deps.ahora())[0]!;
@@ -410,7 +410,7 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
           return ok({ ok: true, ...(await comprobarCalendarios(deps.google, o.forma, todo.closers, deps.ahora())) });
         }
         case "olvidar":
-          return ok(await rpc("agenda_olvidar", { email: texto(b.email, 254) }));
+          return ok(await rpc("agenda_olvidar", { email: texto(b["email"], 254) }));
         default:
           return json(req, o, { ok: false, error: `No conozco la acción «${accion}».` }, 400);
       }
@@ -499,9 +499,9 @@ export async function enviarCorreos(deps: Deps, cartero: Cartero, lote = 50): Pr
         closer: aQuien ? { ...aQuien, zona: sana(aQuien.zona) ?? zonaEvento } : aQuien,
         ajustes: c.ajustes,
         enlaces: enlacesDe(deps, c.ajustes),
-        motivo: datos.motivo,
+        motivo: datos.motivo ?? null,
       });
-      if (t.para === "closer" && closer) v.closer = closer.nombre;
+      if (t.para === "closer" && closer) v["closer"] = closer.nombre;
       const correo = componer(plantilla, v, c.evento.correos, c.evento.color);
       if (!correo) {
         await deps.base.resultadoCorreo(t.id, "saltado", "Plantilla apagada en este evento");

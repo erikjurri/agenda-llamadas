@@ -13,7 +13,7 @@ export type Entorno = Record<string, string | undefined>;
  * `sb_secret_…`); los antiguos, como SUPABASE_SERVICE_ROLE_KEY. Primero la nueva y, si no existe, la antigua.
  */
 export function claveDeServicio(env: Entorno): string {
-  const lista = (env.SUPABASE_SECRET_KEYS ?? "").trim();
+  const lista = (env["SUPABASE_SECRET_KEYS"] ?? "").trim();
   if (lista) {
     if (lista.startsWith("sb_secret_")) return lista;
     try {
@@ -30,7 +30,7 @@ export function claveDeServicio(env: Entorno): string {
       // Un JSON roto no tumba la función: se cae a la clave antigua.
     }
   }
-  return env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+  return env["SUPABASE_SERVICE_ROLE_KEY"] ?? "";
 }
 
 /**
@@ -65,18 +65,18 @@ const cache = new CacheAgenda();
 
 export function piezasDeEntorno(env: Entorno, rpc: Rpc) {
   const transporte = transporteDeEntorno(env);
-  const funciones = (env.AGENDA_FUNCIONES || (env.SUPABASE_URL ? `${env.SUPABASE_URL.replace(/\/$/, "")}/functions/v1` : "")).replace(/\/$/, "");
+  const funciones = (env["AGENDA_FUNCIONES"] || (env["SUPABASE_URL"] ? `${env["SUPABASE_URL"].replace(/\/$/, "")}/functions/v1` : "")).replace(/\/$/, "");
   const deps: Deps = {
     base: baseAgenda(rpc),
     google: transporte ? googleCalendar(transporte) : null,
     funciones,
-    web: (env.AGENDA_WEB ?? "").replace(/\/$/, ""),
+    web: (env["AGENDA_WEB"] ?? "").replace(/\/$/, ""),
     ahora: () => new Date(),
     azar: Math.random,
     log: (mensaje, detalle) => (detalle === undefined ? console.log(mensaje) : console.log(mensaje, JSON.stringify(detalle))),
     cache,
   };
-  const origenes = (env.AGENDA_ORIGENES ?? "")
+  const origenes = (env["AGENDA_ORIGENES"] ?? "")
     .split(",")
     .map((o) => o.trim().replace(/\/$/, ""))
     .filter(Boolean);
@@ -85,6 +85,6 @@ export function piezasDeEntorno(env: Entorno, rpc: Rpc) {
     origenes,
     forma: transporte?.nombre ?? null,
     cartero: carteroDeEntorno(env),
-    claveCron: env.AGENDA_CRON_CLAVE ?? "",
+    claveCron: env["AGENDA_CRON_CLAVE"] ?? "",
   };
 }
