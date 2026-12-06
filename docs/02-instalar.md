@@ -78,9 +78,10 @@ Van en los secretos de las funciones (Supabase: Project Settings › Edge Functi
 | `AGENDA_ORIGENES` | Las webs que pueden llamar a las funciones, separadas por comas: `https://tuweb.com,https://www.tuweb.com`. Vacío: cualquiera. | Recomendado |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | Google Calendar con OAuth propio. | Una de las dos formas |
 | `LOVABLE_API_KEY`, `GOOGLE_CALENDAR_API_KEY` | Google Calendar con el conector de Lovable. Los pone Lovable al conectarlo. | Una de las dos formas |
-| `CORREO_PROVEEDOR` | `resend`, `brevo` o `consola` (los correos solo se apuntan en el registro). | Sí |
-| `CORREO_REMITENTE` | `Tu Negocio <agenda@tudominio.com>`, de un dominio verificado en el proveedor. | Sí |
-| `RESEND_API_KEY` o `BREVO_API_KEY` | La clave del proveedor. | Sí |
+| `CORREO_PROVEEDOR` | `resend`, `brevo`, `gmail` o `consola` (los correos solo se apuntan en el registro). Con el conector «Gmail» de Lovable y sin Resend ni Brevo, se elige Gmail solo. | Sí, salvo con el conector «Gmail» |
+| `CORREO_REMITENTE` | `Tu Negocio <agenda@tudominio.com>`, de un dominio verificado en el proveedor. Con Gmail, la dirección de la cuenta o un alias suyo. | Sí, salvo con Gmail |
+| `RESEND_API_KEY` o `BREVO_API_KEY` | La clave del proveedor. | Con Resend o Brevo |
+| `LOVABLE_API_KEY`, `GOOGLE_MAIL_API_KEY` | Gmail con el conector «Gmail» de Lovable. Los pone Lovable al conectarlo. Con el OAuth propio de Google no hacen falta: basta `CORREO_PROVEEDOR=gmail` y el token sacado con `--gmail` ([05-correos.md](05-correos.md)). | Con Gmail, una de las dos formas |
 | `AGENDA_FUNCIONES` | La dirección de las funciones si no es la de siempre (`SUPABASE_URL/functions/v1`). | No |
 
 Sin Google, la agenda funciona con los horarios y las reservas, sin eventos ni Meet. Sin proveedor de correo, las reservas se hacen y los correos se quedan en la cola hasta que lo pongas.

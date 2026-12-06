@@ -25,6 +25,9 @@
   box-sizing: border-box;
 }
 .agenda {
+  /* Con width: 100%, la caja ocupa su sitio aunque el padre sea flex o se ajuste a lo que tiene dentro (con
+     container: inline-size, sin ancho propio, se quedaría a cero). */
+  width: 100%;
   max-width: 1060px;
   margin: 0 auto;
   font-size: 16px;
@@ -464,9 +467,11 @@
 
 /* ══════════════ El panel ══════════════ */
 .agp {
+  width: 100%;
   max-width: 1180px;
   margin: 0 auto;
   padding: 24px 20px 60px;
+  box-sizing: border-box;
   container: agp / inline-size;
 }
 .agp h1 {

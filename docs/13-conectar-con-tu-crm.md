@@ -22,11 +22,11 @@ La tabla es `public.agenda_reservas`. Una fila es una llamada. Los campos que le
 | `origen` | De dónde vino la visita: los `utm_*`, `fbclid`, `gclid`, `ref`, la página de origen (JSON). Es lo que sustituye a las UTM de Calendly. |
 | `es_prueba` | `true` si es una reserva de prueba (correo con `+prueba` o de alguien del equipo). El CRM debe ignorarlas. |
 | `reagendada_de` | Si la reserva viene de un cambio de hora, el `id` de la reserva anterior. |
-| `cancelada_por` | Quién canceló: la persona, el equipo o `cambio_de_hora`. |
+| `cancelada_por` | Por qué se canceló: `persona` (desde el enlace del correo), `equipo` (desde el panel), `cambio_de_hora` (la persona eligió otra hora) o `nueva_reserva` (la persona reservó otra hora del mismo evento y, con «Una llamada por persona», la anterior se liberó). |
 
 Dos detalles que cambian cómo se escribe la conexión:
 
-1. **Un cambio de hora son dos filas.** La reserva antigua pasa a `cancelada` con `cancelada_por = 'cambio_de_hora'` y se crea una reserva nueva con `reagendada_de` apuntando a la antigua. Para el CRM eso no es una cancelación: la persona sigue con su llamada, con otra hora. Cuando una reserva se cancela por `cambio_de_hora`, el CRM no debe moverla a «perdida».
+1. **Un cambio de hora son dos filas.** La reserva antigua pasa a `cancelada` con `cancelada_por = 'cambio_de_hora'` y se crea una reserva nueva con `reagendada_de` apuntando a la antigua. Para el CRM eso no es una cancelación: la persona sigue con su llamada, con otra hora. Lo mismo pasa cuando el evento tiene marcada «Una llamada por persona» (viene marcada de serie) y la persona reserva otra hora sin usar el enlace: la anterior se cancela con `cancelada_por = 'nueva_reserva'`. Cuando una reserva se cancela por `cambio_de_hora` o por `nueva_reserva`, el CRM no debe moverla a «perdida».
 2. **La reserva se completa después de crearse.** Se inserta con `asignacion = 'asignando'` y, unos segundos después, la agenda actualiza la fila con quién la atiende y el enlace de la videollamada. La función del CRM tiene que poder ejecutarse varias veces sobre la misma reserva sin duplicar nada: se busca por el `id` de la reserva y se actualiza.
 
 ## Cómo conectarlo: un disparador en la base de datos
@@ -71,8 +71,9 @@ begin
        set etapa = case when etapa in ('nuevo', 'contactado') then 'llamada_agendada' else etapa end,
            fecha_cita = r.inicio
      where id = v_contacto;
-  elsif r.cancelada_por is distinct from 'cambio_de_hora' then
-    -- Cancelada de verdad (no es un cambio de hora): se quita la cita. La etapa la decides tú.
+  elsif coalesce(r.cancelada_por, '') not in ('cambio_de_hora', 'nueva_reserva') then
+    -- Cancelada por la persona o por el equipo (no es un cambio de hora ni una reserva nueva): se quita la cita.
+    -- La etapa la decides tú.
     update public.crm_contactos
        set fecha_cita = null,
            etapa = case when etapa = 'llamada_agendada' then 'contactado' else etapa end
@@ -144,7 +145,7 @@ Dile también qué hace tu CRM hoy con cada etapa (si una etapa dispara un corre
    ```
    Mira la ficha en tu CRM: tiene que estar creada, con la hora de la llamada y la etapa que esperabas. Ejecútalo una segunda vez: no debe aparecer nada repetido.
 2. **El caso real.** Reserva con un correo tuyo que no lleve `+prueba` ni sea de nadie del equipo. Tiene que aparecer la ficha en el CRM en el mismo momento, y con quién la atiende y el enlace de la videollamada unos segundos después.
-3. **Cambiar de hora** desde el enlace del correo: la ficha mantiene su etapa y cambia la hora. No pasa a perdida.
+3. **Cambiar de hora** desde el enlace del correo: la ficha mantiene su etapa y cambia la hora. No pasa a perdida. Lo mismo si la persona reserva otra hora del mismo evento desde la página.
 4. **Cancelar:** la ficha pierde la cita y vuelve a la etapa que decidiste.
 5. **Marcar en el panel «Asistió» o «No vino»:** la ficha cambia de etapa.
 6. Borra a mano la ficha y las reservas de las pruebas del paso 2 en adelante.
