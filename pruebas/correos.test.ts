@@ -103,7 +103,7 @@ describe("la cola", () => {
     await ctx.tocan(["confirmacion"]);
     ctx.buzon.fallo = "Resend 422: el correo no es válido";
     await enviarCorreos(ctx.deps, ctx.buzon);
-    expect((await ctx.estados()).confirmacion).toBe("error");
+    expect((await ctx.estados())["confirmacion"]).toBe("error");
   });
 
   it("una plantilla apagada en el evento no sale, y una cambiada sale con su texto", async () => {

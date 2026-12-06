@@ -34,7 +34,7 @@ export function rpcSql(consultar: (sql: string, params: unknown[]) => Promise<{ 
     if (!NOMBRE.test(nombre)) throw new ErrorBase(`Función no permitida: ${nombre}`);
     try {
       const r = await consultar(`select public.${nombre}($1::jsonb) as r`, [JSON.stringify(p ?? {})]);
-      return r.rows[0]?.r ?? null;
+      return r.rows[0]?.["r"] ?? null;
     } catch (e) {
       const codigo = (e as { code?: string }).code ?? null;
       throw new ErrorBase(`${nombre}: ${e instanceof Error ? e.message : String(e)}`, codigo);
