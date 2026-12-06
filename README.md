@@ -54,6 +54,7 @@ Lo que hace falta: un proyecto de Supabase o Lovable Cloud (plan gratis), una cu
 10. [El equipo](docs/10-equipo.md): las personas, sus horarios y el reparto.
 11. [Muchas reservas a la vez](docs/11-escala-y-concurrencia.md): por qué nunca se pisan dos llamadas y cómo no se satura Google.
 12. [Privacidad y seguridad](docs/12-privacidad-y-seguridad.md): qué se guarda, quién lo ve y los derechos de las personas.
+13. [Conectarla con tu CRM](docs/13-conectar-con-tu-crm.md): que cada reserva, cambio y cancelación llegue a la ficha de la persona.
 
 ## Cómo está hecho
 
