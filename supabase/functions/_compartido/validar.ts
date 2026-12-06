@@ -33,8 +33,10 @@ export type Respuestas = Record<string, string | string[]>;
 /**
  * Las respuestas de las preguntas de un evento, comprobadas: solo las preguntas que existen, las opciones que existen
  * (u «Otro: …» si la pregunta lo admite), el largo de cada texto y las obligatorias. Devuelve los errores por pregunta.
+ * Con `cambio` (la persona cambia de hora una reserva que ya tenía), nada bloquea: una pregunta obligatoria añadida
+ * después de reservar, o una opción que ya no existe, no puede impedir que cambie de hora. Lo que ya no vale se omite.
  */
-export function validarRespuestas(preguntas: Pregunta[], entrada: unknown): { respuestas: Respuestas; errores: Record<string, string> } {
+export function validarRespuestas(preguntas: Pregunta[], entrada: unknown, opciones: { cambio?: boolean } = {}): { respuestas: Respuestas; errores: Record<string, string> } {
   const datos = (entrada && typeof entrada === "object" ? entrada : {}) as Record<string, unknown>;
   const respuestas: Respuestas = {};
   const errores: Record<string, string> = {};
@@ -57,7 +59,7 @@ export function validarRespuestas(preguntas: Pregunta[], entrada: unknown): { re
     if (texto) respuestas[p.id] = texto;
     else if (p.obligatoria) errores[p.id] = "Escribe tu respuesta.";
   }
-  return { respuestas, errores };
+  return { respuestas, errores: opciones.cambio ? {} : errores };
 }
 
 /** Las respuestas como líneas «Pregunta: respuesta», en el orden de las preguntas, para el evento y los correos. */
