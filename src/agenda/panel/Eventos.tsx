@@ -501,7 +501,7 @@ function EditorCorreos({ ctx, e, cambiar }: { ctx: Contexto; e: { slug: string; 
             <textarea rows={16} value={actual.texto ?? base.texto} onChange={(x) => poner({ texto: x.target.value })} />
           </Campo>
           <div className="agp-fila" style={{ marginTop: 8 }}>
-            <button className="agp-enlace" onClick={() => cambiar({ ...e.correos, [abierta]: { activo: actual.activo } })}>
+            <button className="agp-enlace" onClick={() => cambiar({ ...e.correos, [abierta]: actual.activo === undefined ? {} : { activo: actual.activo } })}>
               Volver al texto de serie
             </button>
           </div>

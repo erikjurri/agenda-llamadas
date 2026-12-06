@@ -28,6 +28,9 @@
   max-width: 1060px;
   margin: 0 auto;
   font-size: 16px;
+  /* Las reglas de «móvil» miran el ancho de esta caja (@container), no el de la pantalla: así la tarjeta se
+     adapta también dentro de una columna estrecha de tu web. */
+  container: agenda / inline-size;
 }
 .agenda p {
   margin: 0;
@@ -436,8 +439,8 @@
   color: var(--ag-acento);
 }
 
-/* ── Móvil ── */
-@media (max-width: 760px) {
+/* ── Caja estrecha (móvil o columna estrecha) ── */
+@container agenda (max-width: 760px) {
   .ag-tarjeta {
     grid-template-columns: 1fr;
     min-height: 0;
@@ -464,6 +467,7 @@
   max-width: 1180px;
   margin: 0 auto;
   padding: 24px 20px 60px;
+  container: agp / inline-size;
 }
 .agp h1 {
   font-size: 24px;
@@ -718,7 +722,7 @@
   white-space: pre-wrap;
   word-break: break-all;
 }
-@media (max-width: 760px) {
+@container agp (max-width: 760px) {
   .agp-correo {
     grid-template-columns: 1fr;
   }

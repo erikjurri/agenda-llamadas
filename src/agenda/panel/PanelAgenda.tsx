@@ -6,16 +6,16 @@ import { lugarDeZona } from "../../../supabase/functions/_compartido/paises.ts";
 import { fechaEn, horaEn } from "../../../supabase/functions/_compartido/tiempo.ts";
 import type { Ajustes as TipoAjustes, Reserva } from "../../../supabase/functions/_compartido/tipos.ts";
 import type { AgendaApi } from "../api.ts";
-import { escucharCambios, type FuentePulso } from "../pulso.ts";
+import { type FuentePulso, usarPulso } from "../pulso.ts";
 import { Campo, type Contexto, copiar, type DatosPanel } from "./comun.tsx";
 import { Equipo, MisHoras } from "./Equipo.tsx";
 import { Eventos } from "./Eventos.tsx";
 
 export type PropsPanel = {
   api: AgendaApi;
-  pulso?: FuentePulso;
+  pulso?: FuentePulso | undefined;
   /** La dirección pública de la página de reservar, sin el evento: https://tuweb.com/reservar. Sin ella, la de Ajustes. */
-  urlReservar?: string;
+  urlReservar?: string | undefined;
 };
 
 type Pestana = "reservas" | "eventos" | "equipo" | "calendarios" | "ajustes" | "mis_horas";
@@ -42,10 +42,16 @@ export function PanelAgenda(p: PropsPanel) {
     return () => clearTimeout(t);
   }, [aviso]);
 
-  if (error)
+  // Si falla la primera carga no hay nada que enseñar: el error y el botón para volver a intentarlo.
+  if (!datos && error)
     return (
       <div className="agp">
-        <p className="agp-aviso agp-mal">{error}</p>
+        <p className="agp-aviso agp-mal" role="alert">
+          {error}
+        </p>
+        <button className="agp-boton agp-claro" onClick={() => void recargar()}>
+          Volver a intentarlo
+        </button>
       </div>
     );
   if (!datos)
@@ -97,6 +103,14 @@ export function PanelAgenda(p: PropsPanel) {
           </button>
         ))}
       </div>
+      {error && (
+        <div className="agp-aviso agp-mal agp-fila" role="alert">
+          <span>{error}</span>
+          <button className="agp-boton agp-claro" onClick={() => void recargar()}>
+            Volver a intentarlo
+          </button>
+        </div>
+      )}
       {aviso && (
         <p className={`agp-aviso ${aviso.mal ? "agp-mal" : ""}`} role="status">
           {aviso.texto}
@@ -125,19 +139,23 @@ function Reservas({ ctx, pulso }: { ctx: Contexto; pulso?: FuentePulso }) {
   const [pruebas, setPruebas] = useState(false);
   const [filas, setFilas] = useState<FilaReserva[] | null>(null);
   const [abierta, setAbierta] = useState<string | null>(null);
+  // El error de la última carga: se queda a la vista hasta que una carga sale bien (el aviso de arriba se va a los 5 s).
+  const [fallo, setFallo] = useState<string | null>(null);
   const admin = ctx.datos.rol.rol === "admin";
 
   const cargar = useCallback(async () => {
     const r = await ctx.api.panel<{ reservas: FilaReserva[] }>("reservas", { filtro, evento_id: evento, busca, pruebas });
-    if (r.ok) setFilas(r.reservas);
-    else ctx.avisar(r.error ?? "No se han podido cargar las reservas.", true);
+    if (r.ok) {
+      setFallo(null);
+      setFilas(r.reservas);
+    } else setFallo(r.error ?? "No se han podido cargar las reservas.");
   }, [ctx.api, filtro, evento, busca, pruebas]);
   useEffect(() => {
     const t = setTimeout(() => void cargar(), busca ? 300 : 0);
     return () => clearTimeout(t);
   }, [cargar, busca]);
   // Una reserva nueva sale sola en la lista.
-  useEffect(() => escucharCambios(pulso, () => void cargar()), [pulso, cargar]);
+  usarPulso(pulso, () => void cargar());
 
   async function accion(nombre: string, datos: Record<string, unknown>, hecho: string) {
     const r = await ctx.api.panel<{ error?: string }>(nombre, datos);
@@ -171,9 +189,17 @@ function Reservas({ ctx, pulso }: { ctx: Contexto; pulso?: FuentePulso }) {
           <span>Con las de prueba</span>
         </label>
       </div>
+      {fallo && (
+        <div className="agp-aviso agp-mal agp-fila" role="alert">
+          <span>{fallo}</span>
+          <button className="agp-boton agp-claro" onClick={() => void cargar()}>
+            Volver a intentarlo
+          </button>
+        </div>
+      )}
       <div className="agp-bloque agp-envoltura">
         {!filas ? (
-          <p className="agp-sub">Cargando…</p>
+          <p className="agp-sub">{fallo ? "No se han podido cargar las reservas." : "Cargando…"}</p>
         ) : filas.length === 0 ? (
           <p className="agp-sub">No hay reservas aquí.</p>
         ) : (

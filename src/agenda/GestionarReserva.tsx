@@ -13,11 +13,11 @@ export type PropsGestionar = {
   api: AgendaApi;
   /** La clave de la reserva: la última parte del enlace del correo. */
   token: string;
-  pulso?: FuentePulso;
+  pulso?: FuentePulso | undefined;
   /** La ruta de reservar, para «Reservar otra hora»: /reservar → /reservar/<evento>. */
-  rutaReservar?: string;
-  rutaGestionar?: string;
-  textos?: Partial<Textos>;
+  rutaReservar?: string | undefined;
+  rutaGestionar?: string | undefined;
+  textos?: Partial<Textos> | undefined;
 };
 
 export function GestionarReserva(p: PropsGestionar) {
@@ -29,17 +29,36 @@ export function GestionarReserva(p: PropsGestionar) {
   const [aviso, setAviso] = useState<string | null>(null);
 
   const cargar = useCallback(async () => setG(await p.api.gestion(p.token)), [p.api, p.token]);
+  const reintentar = () => {
+    setG(null);
+    void cargar();
+  };
   useEffect(() => {
     void cargar();
   }, [cargar]);
 
   if (!g) return <div className="agenda">{<p className="ag-estado">{t.cargando}</p>}</div>;
-  if (!g.ok)
+  if (!g.ok) {
+    // «No existe» es que el enlace está mal. Una caída de la conexión, un tiempo agotado o un error del servidor no
+    // dicen nada de la reserva: se avisa de eso y se deja reintentar.
+    const reserva = g.motivo === "no_existe";
+    if (reserva)
+      return (
+        <div className="agenda">
+          <p className="ag-estado">{t.noEncontrada}</p>
+        </div>
+      );
     return (
       <div className="agenda">
-        <p className="ag-estado">{t.noEncontrada}</p>
+        <p className="ag-estado" role="alert">
+          {g.motivo === "demasiadas" ? t.demasiadas : t.errorGestion}
+        </p>
+        <button className="ag-boton ag-secundario" onClick={reintentar}>
+          {t.reintentar}
+        </button>
       </div>
     );
+  }
 
   const estilo = g.evento.color ? ({ "--ag-acento": g.evento.color } as React.CSSProperties) : undefined;
   const zona = g.zona ?? g.evento.zona;
@@ -51,6 +70,7 @@ export function GestionarReserva(p: PropsGestionar) {
         evento={g.slug}
         pulso={p.pulso}
         rutaGestionar={p.rutaGestionar}
+        volver={() => setModo("ver")}
         cambiar={{ token: p.token, actual: g.inicio, zona: g.zona }}
         textos={p.textos}
       />
@@ -64,7 +84,10 @@ export function GestionarReserva(p: PropsGestionar) {
       setAviso(t.canceladaOk);
       setModo("ver");
       void cargar();
-    } else setAviso(r.motivo ?? t.errorReservar);
+    } else
+      setAviso(
+        r.motivo === "no_se_puede_cambiar" ? t.noSePuedeCancelar : r.motivo === "demasiadas" ? t.demasiadas : r.motivo === "no_existe" ? t.noEncontrada : t.errorCancelar,
+      );
   }
 
   return (
