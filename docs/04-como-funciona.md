@@ -90,7 +90,7 @@ La función `agenda` (pública, sin sesión):
 | Método y ruta | Qué hace | Respuestas |
 |---|---|---|
 | `GET /agenda/horas?evento=<slug>` | El evento (lo público) y sus horas libres por día | 200 `{ ok, evento, dias: [{ dia, huecos: [iso] }] }`, 200 `{ ok: false, motivo: "cerrado" }`, 404 |
-| `POST /agenda/reservar` | `{ evento, inicio, nombre, email, prefijo, numero, zona, respuestas, clave_envio, origen }` | 200 confirmada, 422 `datos` con `errores` por campo, 409 `ocupada`, 429 `demasiadas` |
+| `POST /agenda/reservar` | `{ evento, inicio, nombre, email, prefijo, numero, zona, respuestas, clave_envio, origen }` | 200 confirmada, 422 `datos` con `errores` por campo, 409 `ocupada` u `otra_reserva` (el mismo correo reservó otra a la vez y vale la más reciente), 429 `demasiadas` (con `por: "correo"` y `Retry-After: 3600` si es el tope de reservas por correo en una hora) |
 | `GET /agenda/gestionar?r=<token>` | La reserva para la página de gestionar | 200, 404 |
 | `POST /agenda/cambiar` | `{ r, inicio, zona, clave_envio }` | como reservar, más 409 `no_se_puede_cambiar` |
 | `POST /agenda/cancelar` | `{ r, motivo }` | 200, 409, 404 |

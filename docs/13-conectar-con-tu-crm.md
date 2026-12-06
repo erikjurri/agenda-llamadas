@@ -33,7 +33,7 @@ Dos detalles que cambian cómo se escribe la conexión:
 
 La forma más segura es un disparador (trigger) de Postgres sobre `agenda_reservas` que llama a una función tuya. Está en la misma base, no depende de ningún servicio de fuera ni de ningún secreto, y se ejecuta en el mismo momento en que se guarda la reserva.
 
-Pídele a tu Claude que cree una migración nueva en `supabase/migrations/` (nunca edites la de la agenda: `20261204000000_agenda.sql` no se toca después de aplicarla). La plantilla, para adaptar:
+Pídele a tu Claude que cree una migración nueva en `supabase/migrations/` (nunca edites las de la agenda: `20261204000000_agenda.sql` y `20261206000000_arreglos_revision.sql` no se tocan después de aplicarlas). La plantilla, para adaptar:
 
 ```sql
 -- Conecta la agenda con el CRM: cada reserva que se crea, se cambia o se cancela actualiza la ficha de la persona.

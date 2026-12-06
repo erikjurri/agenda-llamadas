@@ -13,7 +13,16 @@ export type Confirmacion = {
   redirigir_url: string | null;
 };
 
-export type Rechazo = { ok: false; motivo: "no_existe" | "cerrado" | "ocupada" | "datos" | "no_se_puede_cambiar" | "demasiadas" | "error" | "red" | "tiempo"; errores?: Record<string, string> | null | undefined };
+/**
+ * `otra_reserva`: el mismo correo hizo otra reserva a la vez y vale la más reciente. `por: "correo"` (con `demasiadas`): el
+ * tope es el de reservas por correo en una hora, no el de intentos seguidos.
+ */
+export type Rechazo = {
+  ok: false;
+  motivo: "no_existe" | "cerrado" | "ocupada" | "datos" | "no_se_puede_cambiar" | "demasiadas" | "otra_reserva" | "error" | "red" | "tiempo";
+  errores?: Record<string, string> | null | undefined;
+  por?: "correo" | undefined;
+};
 
 export type Gestion =
   | {

@@ -151,18 +151,36 @@ end $$;
 
 -- El papel de una cuenta: «admin», «closer» (con su persona del equipo) o nada. Con `usuario_id` (lo manda siempre la función
 -- del panel), la cuenta solo entra si es la misma a la que se ató ese correo; sin él, solo cuenta el correo (lo usan las
--- pruebas y quien llama con la clave de servicio).
+-- pruebas y quien llama con la clave de servicio). Un correo del equipo que aún no tiene usuario atado (el primer admin,
+-- dado de alta por SQL antes de tener cuenta) se ata a la primera sesión confirmada que entra con él, y desde ahí solo
+-- entra esa cuenta.
 create or replace function public.agenda_rol(_p jsonb) returns jsonb
-language sql stable security definer set search_path = public as $$
-  select jsonb_build_object('rol', e.rol, 'closer_id', (select c.id from public.agenda_closers c where c.email = e.email))
-  from public.agenda_equipo e
-  where e.email = lower(btrim(_p ->> 'email'))
-    and (nullif(_p ->> 'usuario_id', '') is null or e.usuario_id = (_p ->> 'usuario_id')::uuid)
-$$;
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_email text := lower(btrim(_p ->> 'email'));
+  v_usuario uuid := nullif(_p ->> 'usuario_id', '')::uuid;
+  v_fila public.agenda_equipo;
+begin
+  select * into v_fila from public.agenda_equipo where email = v_email;
+  if not found then return null; end if;
+  if v_usuario is not null then
+    if v_fila.usuario_id is null then
+      update public.agenda_equipo set usuario_id = v_usuario where email = v_email and usuario_id is null;
+      if not found then
+        -- Otra petición la ató a la vez: vale solo si fue a esta misma cuenta.
+        select * into v_fila from public.agenda_equipo where email = v_email;
+        if v_fila.usuario_id is distinct from v_usuario then return null; end if;
+      end if;
+    elsif v_fila.usuario_id <> v_usuario then
+      return null;
+    end if;
+  end if;
+  return jsonb_build_object('rol', v_fila.rol, 'closer_id', (select c.id from public.agenda_closers c where c.email = v_email));
+end $$;
 
 -- Quién entra al panel. No se puede quitar al último admin. `usuario_id` (opcional) ata la cuenta a su usuario; si no se da y
--- el proyecto tiene Supabase Auth, se busca el usuario de ese correo. Una cuenta sin usuario atado no puede entrar desde la
--- función del panel hasta que se ate (docs/06-panel.md).
+-- el proyecto tiene Supabase Auth, se busca el usuario de ese correo. Si aún no hay ninguno, se ata la primera vez que esa
+-- persona entra en el panel (agenda_rol, arriba).
 create or replace function public.agenda_equipo_guardar(_p jsonb) returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
 declare

@@ -142,6 +142,7 @@ describe("la página pública", () => {
     const tercera = await ctx.pedir("/reservar", ctx.formulario(3, "2026-12-10T09:00:00.000Z"));
     expect(tercera.estado).toBe(429);
     expect(tercera.cabeceras.get("retry-after")).toBe("60");
+    expect(tercera.cuerpo).not.toHaveProperty("por");
     // Desde otra conexión sí entra.
     expect((await ctx.pedir("/reservar", ctx.formulario(3, "2026-12-10T09:00:00.000Z"), { "x-forwarded-for": "5.6.7.8" })).estado).toBe(200);
 
@@ -150,7 +151,10 @@ describe("la página pública", () => {
     await ctx.rpc("agenda_evento_guardar", { evento: { id: ctx.evento.id, una_por_persona: false } });
     expect((await ctx.pedir("/reservar", mismo(MARTES_10, 1))).estado).toBe(200);
     expect((await ctx.pedir("/reservar", mismo("2026-12-09T09:00:00.000Z", 2))).estado).toBe(200);
-    expect((await ctx.pedir("/reservar", mismo("2026-12-10T09:00:00.000Z", 3))).estado).toBe(429);
+    const delCorreo = await ctx.pedir("/reservar", mismo("2026-12-10T09:00:00.000Z", 3));
+    expect(delCorreo.estado).toBe(429);
+    expect(delCorreo.cabeceras.get("retry-after")).toBe("3600");
+    expect(delCorreo.cuerpo).toMatchObject({ motivo: "demasiadas", por: "correo" });
   });
 
   it("solo deja llamar desde las webs de la lista cuando hay lista", async () => {

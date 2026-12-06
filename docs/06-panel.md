@@ -11,7 +11,7 @@ El panel está en `https://tuweb.com/panel` (o en la ruta que le des). Se entra 
 
 Para que una persona con papel «closer» vea sus llamadas, su correo de acceso tiene que ser el mismo que su correo en Equipo.
 
-La primera cuenta admin se crea por SQL ([02-instalar.md](02-instalar.md)). Las demás, desde Equipo › **Quién entra al panel**. Siempre queda al menos una cuenta admin: la última no se puede quitar.
+La primera cuenta admin se crea por SQL ([02-instalar.md](02-instalar.md)) y se ata a la primera cuenta que entra con ese correo ya confirmado. Las demás, desde Equipo › **Quién entra al panel**: al darlas de alta se les crea la cuenta sin contraseña y queda atada a su correo, así que nadie más puede registrarse con él. Entran con el enlace por correo; si tu web entra con correo y contraseña, la primera vez ponen la suya con la opción de recuperar la contraseña. Siempre queda al menos una cuenta admin: la última no se puede quitar.
 
 ## Las pestañas
 
@@ -54,4 +54,4 @@ import "@/agenda/agenda.css";
 
 El panel no trae su propia pantalla de entrada: la pone tu web. La de ejemplo está en `src/app/main.tsx` (un formulario con el correo y `supabase.auth.signInWithOtp`). Si tu web ya tiene su zona privada con Supabase Auth (como un CRM en Lovable), pon el panel dentro: usa la misma sesión.
 
-El panel llama a la función `agenda-panel` con la sesión. Esa función mira el correo de la sesión en `agenda_equipo` y decide qué puede hacer cada papel. La base no deja leer ni escribir nada a nadie más: ni con la clave pública ni con una sesión cualquiera.
+El panel llama a la función `agenda-panel` con la sesión. Esa función solo acepta sesiones con el correo confirmado, mira ese correo en `agenda_equipo`, comprueba que la cuenta es la que quedó atada a él y decide qué puede hacer cada papel. La base no deja leer ni escribir nada a nadie más: ni con la clave pública ni con una sesión cualquiera.

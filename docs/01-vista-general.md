@@ -7,7 +7,7 @@ La agenda tiene tres partes y una base de datos:
 | La página de reservar | Lo que ve quien reserva: el calendario del mes, las horas libres, el formulario y la confirmación. También la página de cambiar o cancelar, a la que se llega desde el correo. | `src/agenda/ReservaLlamada.tsx`, `src/agenda/GestionarReserva.tsx` |
 | El panel del equipo | Las reservas en directo, los eventos, el equipo con sus horarios, los calendarios de Google, los correos y los ajustes. Se entra con el correo. | `src/agenda/panel/` |
 | Tres funciones de servidor | `agenda` (pública: horas, reservar, cambiar, cancelar, .ics), `agenda-panel` (con sesión) y `agenda-correos` (la cola, cada minuto). Son las únicas que tocan la base y Google. | `supabase/functions/` |
-| La base | Once tablas en Postgres (Supabase) con todas las reglas que no se pueden saltar: nunca dos llamadas que se pisan para la misma persona, el mismo envío una sola vez, los correos en cola. | `supabase/migrations/20261204000000_agenda.sql` |
+| La base | Once tablas en Postgres (Supabase) con todas las reglas que no se pueden saltar: nunca dos llamadas que se pisan para la misma persona, el mismo envío una sola vez, los correos en cola. | `supabase/migrations/` (dos migraciones, en orden) |
 
 ## El recorrido de una reserva
 

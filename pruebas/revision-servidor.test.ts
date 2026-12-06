@@ -245,4 +245,17 @@ describe("revisión", () => {
     // Sin usuario_id sigue valiendo como antes (compatibilidad).
     expect(JSON.stringify(await rol("admin@ejemplo.com"))).toContain("admin");
   });
+
+  it("usuario_id: un correo dado de alta sin usuario (el primer admin, por SQL) se ata a la primera cuenta que entra", async () => {
+    const ctx = await preparar();
+    const u1 = "11111111-1111-1111-1111-111111111111";
+    const u2 = "22222222-2222-2222-2222-222222222222";
+    const rol = async (usuario_id: string) => JSON.stringify(await ctx.rpc("agenda_rol", { email: "persona1@ejemplo.com", usuario_id }));
+    // `preparar` da de alta a persona1 sin usuario (la base de prueba no tiene auth.users).
+    expect(await rol(u2)).toContain("closer");
+    expect(await rol(u1)).not.toContain("closer");
+    expect(await rol(u2)).toContain("closer");
+    // Un correo que no está en el equipo no se ata a nada.
+    expect(await ctx.rpc("agenda_rol", { email: "nadie@ejemplo.com", usuario_id: u1 })).toBeNull();
+  });
 });

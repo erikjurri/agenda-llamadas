@@ -29,7 +29,7 @@ La base es Postgres (PGlite, guardada en `.local/datos`) con la misma migración
 Lovable Cloud es Supabase por debajo, así que la agenda entra tal cual. Lo más barato en créditos es hacerlo por GitHub (con el proyecto de Lovable conectado a su repositorio) y usar el chat de Lovable solo para lo que GitHub no puede hacer.
 
 1. **Copia los archivos** al repositorio del proyecto:
-   - `supabase/migrations/20261204000000_agenda.sql` → `supabase/migrations/`
+   - `supabase/migrations/20261204000000_agenda.sql` y `20261206000000_arreglos_revision.sql` → `supabase/migrations/`
    - `supabase/functions/_compartido/`, `agenda/`, `agenda-panel/` y `agenda-correos/` → `supabase/functions/`
    - Los tres bloques de `supabase/config.toml` → al final del `supabase/config.toml` del proyecto (no lo sustituyas: el de Lovable lleva el id del proyecto)
    - `src/agenda/` → `src/agenda/`
@@ -40,14 +40,16 @@ Lovable Cloud es Supabase por debajo, así que la agenda entra tal cual. Lo más
    ```
    y quita la parte de `LOCAL` (en Lovable no hace falta). El archivo final está en [AGENTS.md](../AGENTS.md#3-la-conexión).
 3. **Las rutas.** Añade las tres páginas al enrutador del proyecto ([07-incrustar.md](07-incrustar.md#en-tu-proyecto-de-react)).
-4. **Aplica la migración.** Pide en el chat de Lovable: «Aplica la migración supabase/migrations/20261204000000_agenda.sql tal cual, sin cambiarla». Lovable te pedirá que la apruebes.
+4. **Aplica las dos migraciones, en orden.** Pide en el chat de Lovable: «Aplica las migraciones supabase/migrations/20261204000000_agenda.sql y supabase/migrations/20261206000000_arreglos_revision.sql, en ese orden, tal cual, sin cambiarlas». Lovable te pedirá que las apruebes.
 5. **Los secretos**, en Cloud › Secrets (la lista, más abajo).
 6. **Google Calendar**: la forma A de [03-google-calendar.md](03-google-calendar.md) (OAuth propio) o el conector de Google Calendar de Lovable (forma B).
 7. **La cola de correos**: ejecuta `supabase/cron.sql` (con tus dos valores) desde el chat de Lovable: «Ejecuta este SQL una vez».
 8. **La primera cuenta del panel**, también por SQL, con tu correo:
    ```sql
-   insert into public.agenda_equipo (email, rol) values ('tu-correo@tudominio.com', 'admin') on conflict (email) do update set rol = 'admin';
+   select public.agenda_equipo_guardar('{"email":"tu-correo@tudominio.com","rol":"admin"}'::jsonb);
    ```
+   Si ya tienes cuenta en la web con ese correo, queda atada a ella. Si no, se ata la primera vez que entras en `/panel` con ese correo ya confirmado, y desde ahí solo entra esa cuenta. Al resto del equipo lo das de alta desde el panel (Panel › Equipo), que les crea la cuenta en ese momento.
+   Antes, deja encendida la confirmación de correo de Supabase Auth, «Confirm email» (en Supabase, Authentication › Sign In / Providers › Email; en Lovable Cloud, pídele a su chat que la deje encendida). Sin ella, cualquiera podría registrarse con el correo de alguien del equipo antes que esa persona y entrar en su lugar.
 9. **Publica** el proyecto en Lovable, entra en `/panel` y sigue con [la puesta en marcha](#la-puesta-en-marcha).
 
 ## C. En un proyecto propio de React con Supabase
@@ -56,7 +58,7 @@ Lo mismo que en B, con la CLI de Supabase:
 
 ```bash
 supabase link --project-ref TU-PROYECTO
-supabase db push                       # aplica la migración
+supabase db push                       # aplica las dos migraciones, en orden
 supabase functions deploy agenda --no-verify-jwt
 supabase functions deploy agenda-panel --no-verify-jwt
 supabase functions deploy agenda-correos --no-verify-jwt
@@ -69,13 +71,13 @@ En Supabase › Authentication › URL Configuration, añade `https://tuweb.com/
 
 ## Los secretos
 
-Van en los secretos de las funciones (Supabase: Project Settings › Edge Functions › Secrets; Lovable: Cloud › Secrets). `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` ya existen en cualquier proyecto.
+Van en los secretos de las funciones (Supabase: Project Settings › Edge Functions › Secrets; Lovable: Cloud › Secrets). `SUPABASE_URL` y la clave de servicio ya existen en cualquier proyecto: los proyectos nuevos la dan como `SUPABASE_SECRET_KEYS` (claves `sb_secret_…`) y los antiguos como `SUPABASE_SERVICE_ROLE_KEY`. La agenda usa la nueva si está y, si no, la antigua, sin que pongas nada.
 
 | Secreto | Qué es | ¿Obligatorio? |
 |---|---|---|
 | `AGENDA_WEB` | La dirección pública de tu web, `https://tuweb.com`. Los enlaces de los correos salen de aquí hasta que la pongas en Panel › Ajustes. | Sí |
 | `AGENDA_CRON_CLAVE` | Un texto largo al azar (por ejemplo, 64 letras y números). El mismo va en `supabase/cron.sql`. Sin él, nadie puede llamar a la cola de correos. | Sí |
-| `AGENDA_ORIGENES` | Las webs que pueden llamar a las funciones, separadas por comas: `https://tuweb.com,https://www.tuweb.com`. Vacío: cualquiera. | Recomendado |
+| `AGENDA_ORIGENES` | Las webs que pueden llamar a las funciones, separadas por comas: `https://tuweb.com,https://www.tuweb.com`. Admite un comodín de subdominio, `https://*.lovable.app`, para las vistas previas de Lovable (vale cualquier subdominio, nunca `lovable.app` solo). Vacío: cualquiera. | Recomendado |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | Google Calendar con OAuth propio. | Una de las dos formas |
 | `LOVABLE_API_KEY`, `GOOGLE_CALENDAR_API_KEY` | Google Calendar con el conector de Lovable. Los pone Lovable al conectarlo. | Una de las dos formas |
 | `CORREO_PROVEEDOR` | `resend`, `brevo`, `gmail` o `consola` (los correos solo se apuntan en el registro). Con el conector «Gmail» de Lovable y sin Resend ni Brevo, se elige Gmail solo. | Sí, salvo con el conector «Gmail» |

@@ -126,7 +126,8 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
       alValidar: async (email) => (await deps.base.contador(`reservar:${email}`, 3600)) <= topeCorreo,
     });
     if (r.ok) return json(req, o, respuestaConfirmada(r));
-    if (r.motivo === "demasiadas") return json(req, o, { ok: false, motivo: "demasiadas" }, 429, { "Retry-After": "3600" });
+    // `por: "correo"`: el tope es del correo (una hora), no de los intentos seguidos desde la misma conexión (un minuto).
+    if (r.motivo === "demasiadas") return json(req, o, { ok: false, motivo: "demasiadas", por: "correo" }, 429, { "Retry-After": "3600" });
     const estado = r.motivo === "no_existe" ? 404 : r.motivo === "datos" ? 422 : r.motivo === "ocupada" || r.motivo === "cerrado" || r.motivo === "no_se_puede_cambiar" || r.motivo === "otra_reserva" ? 409 : 500;
     return json(req, o, { ok: false, motivo: r.motivo, errores: r.errores ?? null }, estado);
   }

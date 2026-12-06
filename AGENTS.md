@@ -26,7 +26,7 @@ No inventes ninguno de esos datos. Si algo falta y no bloquea el código, sigue 
 
 | De este repositorio | Al proyecto | Nota |
 |---|---|---|
-| `supabase/migrations/20261204000000_agenda.sql` | `supabase/migrations/` | Tal cual. Si el proyecto tiene migraciones con fecha posterior, cámbiale el número del nombre por uno posterior a la última. |
+| `supabase/migrations/20261204000000_agenda.sql` y `20261206000000_arreglos_revision.sql` | `supabase/migrations/` | Tal cual, las dos. Si el proyecto tiene migraciones con fecha posterior, cámbiales el número del nombre por uno posterior a la última, sin cambiar su orden: la de la revisión va siempre después. |
 | `supabase/functions/_compartido/` | `supabase/functions/_compartido/` | Las carpetas que empiezan por `_` no se despliegan como función. |
 | `supabase/functions/agenda/`, `agenda-panel/`, `agenda-correos/` | `supabase/functions/` | |
 | Los tres bloques de `supabase/config.toml` | Al final del `supabase/config.toml` del proyecto | No sustituyas el archivo: el del proyecto lleva su `project_id`. |
@@ -111,14 +111,15 @@ Las preguntas que tenía el Calendly, su duración, su antelación y sus correos
 
 ## 6. La base, los secretos y la cola
 
-1. **La migración.** En Lovable Cloud la aplica Lovable: en su chat, «Aplica la migración supabase/migrations/<nombre>.sql tal cual, sin cambiarla» y la persona la aprueba. Con la CLI de Supabase, `supabase db push`. Se puede aplicar dos veces sin romper nada.
+1. **Las migraciones.** En Lovable Cloud las aplica Lovable: en su chat, «Aplica las migraciones supabase/migrations/<agenda>.sql y supabase/migrations/<arreglos_revision>.sql, en ese orden, tal cual, sin cambiarlas» y la persona las aprueba. Con la CLI de Supabase, `supabase db push`. Cada una se puede aplicar dos veces sin romper nada.
 2. **Las funciones.** Lovable despliega `supabase/functions/` al sincronizar. Si no salen en Cloud › Edge Functions, en su chat: «Despliega las funciones agenda, agenda-panel y agenda-correos». Con la CLI, `supabase functions deploy <nombre> --no-verify-jwt`.
 3. **Los secretos.** La lista está en `docs/02-instalar.md#los-secretos`. Los pone la persona (en Lovable, Cloud › Secrets): dile cuáles y de dónde sale cada uno, y nunca los escribas tú en el código ni en un archivo del repositorio. `AGENDA_CRON_CLAVE` puede generarla ella con cualquier generador de contraseñas largas.
 4. **La cola de correos.** `supabase/cron.sql` con `TU-PROYECTO` (lo que va antes de `.supabase.co` en `VITE_SUPABASE_URL`) y `TU-CLAVE` (la de `AGENDA_CRON_CLAVE`). En Lovable, por su chat: «Ejecuta este SQL una vez». No guardes en el repositorio el archivo con la clave puesta.
-5. **La primera cuenta del panel**, con el correo que dio la persona:
+5. **La primera cuenta del panel**, con el correo que dio la persona, por la función y nunca con un `insert` directo:
    ```sql
-   insert into public.agenda_equipo (email, rol) values ('<su correo>', 'admin') on conflict (email) do update set rol = 'admin';
+   select public.agenda_equipo_guardar('{"email":"<su correo>","rol":"admin"}'::jsonb);
    ```
+   Si ya tiene cuenta con ese correo, queda atada a ella; si no, se ata la primera vez que entra en `/panel` con el correo confirmado. Comprueba con ella que la confirmación de correo de Supabase Auth («Confirm email») está encendida: sin ella, otra persona podría registrarse antes con ese correo y quedarse la cuenta. El resto del equipo se da de alta desde el panel.
 6. **Supabase Auth**: la dirección `https://<web>/panel` en las direcciones de vuelta permitidas (en Supabase, Authentication › URL Configuration; en Lovable, los ajustes de autenticación de Cloud).
 
 ## 7. Google Calendar, el equipo y los eventos

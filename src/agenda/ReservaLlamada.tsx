@@ -218,7 +218,11 @@ export function ReservaLlamada(p: PropsReserva) {
     } else if (r.motivo === "datos" && r.errores) {
       setErrores(r.errores);
       setAviso(t.revisaDatos);
-    } else setAviso(r.motivo === "demasiadas" ? t.demasiadas : sinRespuesta ? t.sinRespuesta : t.errorReservar);
+    } else if (r.motivo === "otra_reserva") {
+      setAviso(t.otraReserva);
+    } else if (r.motivo === "demasiadas") {
+      setAviso(r.por === "correo" ? t.demasiadasCorreo : t.demasiadas);
+    } else setAviso(sinRespuesta ? t.sinRespuesta : t.errorReservar);
   }
 
   async function enviar(e: FormEvent) {
