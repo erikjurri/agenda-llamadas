@@ -6,6 +6,7 @@
 //   · Con un interrogante, {{con_closer?}}, la variable vacía se quita y la línea se queda.
 // Cada evento puede cambiar el asunto y el texto de cada plantilla, o apagarla, desde el panel (docs/05-correos.md).
 import { cuandoEn, enlacesCalendario } from "./calendario.ts";
+import { transporteOAuth, type Transporte } from "./google.ts";
 import { lugarDeZona } from "./paises.ts";
 import { fechaEn, HORA, horaEn, MINUTO } from "./tiempo.ts";
 import type { Ajustes, Closer, Evento, PlantillaEditada, Reserva } from "./tipos.ts";
@@ -484,12 +485,127 @@ export function carteroConsola(guardar?: (e: Envio) => void): Cartero {
   };
 }
 
-/** El cartero que dicen los secretos: CORREO_PROVEEDOR = resend | brevo | consola (sin él, se elige por la clave). */
+/** La pasarela de Lovable hacia Gmail (el conector «Gmail» del proyecto). */
+export const PASARELA_GMAIL = "https://connector-gateway.lovable.dev/google_mail/gmail/v1";
+export const API_GMAIL = "https://gmail.googleapis.com/gmail/v1";
+
+/** Base64 de un texto en UTF-8, sin depender de Buffer (vale en Deno, en Node y en el navegador). */
+function base64Utf8(texto: string): string {
+  const bytes = new TextEncoder().encode(texto);
+  let binario = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binario += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binario);
+}
+const enLineas = (b64: string) => b64.replace(/.{1,76}/g, "$&\r\n");
+const sinSaltos = (t: string) => t.replace(/[\r\n]+/g, " ").trim();
+/** Una cabecera con tildes o eñes, codificada como pide el correo (RFC 2047). */
+const cabecera = (t: string) => (/^[\x20-\x7e]*$/.test(t) ? t : `=?UTF-8?B?${base64Utf8(t)}?=`);
+/** «Nombre <correo>». Un nombre sin tildes va entre comillas, para que una coma («López, Ana») no parta la dirección en dos. */
+function direccion(correo: string, nombre?: string): string {
+  const limpio = nombre ? sinSaltos(nombre).replace(/["<>\\]/g, "") : "";
+  if (!limpio) return sinSaltos(correo);
+  return `${/^[\x20-\x7e]*$/.test(limpio) ? `"${limpio}"` : cabecera(limpio)} <${sinSaltos(correo)}>`;
+}
+
+/** El correo entero en formato MIME (texto y HTML), como lo pide Gmail en users.messages.send. */
+export function mensajeMime(e: Envio, remitente?: string | null): string {
+  const separador = `agenda-${e.clave.replace(/[^A-Za-z0-9]/g, "").slice(0, 40)}`;
+  const m = remitente ? /^(.*)<([^>]+)>\s*$/.exec(remitente) : null;
+  const de = m ? direccion(m[2]!, m[1]!.trim().replace(/^"|"$/g, "")) : remitente ? sinSaltos(remitente) : null;
+  const lineas = [
+    ...(de ? [`From: ${de}`] : []),
+    `To: ${direccion(e.para, e.nombre)}`,
+    ...(e.responderA ? [`Reply-To: ${sinSaltos(e.responderA)}`] : []),
+    `Subject: ${cabecera(sinSaltos(e.asunto))}`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${separador}"`,
+    "",
+    `--${separador}`,
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    enLineas(base64Utf8(e.texto)),
+    `--${separador}`,
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    enLineas(base64Utf8(e.html)),
+    `--${separador}--`,
+    "",
+  ];
+  return lineas.join("\r\n");
+}
+
+/**
+ * Gmail: los correos salen desde la cuenta de Google conectada, sin dominio propio ni registros DNS. Unos 500 al día en
+ * una cuenta de Gmail y 2.000 en Google Workspace. Dos formas: el conector «Gmail» de Lovable o el OAuth propio con el
+ * permiso de enviar (docs/05-correos.md). Sin remitente, Gmail pone el nombre y la dirección de la cuenta.
+ */
+export function carteroGmail(t: Transporte, remitente?: string | null, pedir: typeof fetch = fetch): Cartero {
+  return {
+    nombre: "gmail",
+    async enviar(e) {
+      const raw = base64Utf8(mensajeMime(e, remitente)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const mandar = async () => pedir(`${t.base}/users/me/messages/send`, { method: "POST", headers: await t.cabeceras(), body: JSON.stringify({ raw }) });
+      let r = await mandar();
+      if (r.status === 401 && t.olvidarToken) {
+        // El token de acceso caducó entre medias: se pide otro y se reintenta una vez.
+        t.olvidarToken();
+        r = await mandar();
+      }
+      if (r.ok) return;
+      const cuerpo = (await r.text().catch(() => "")).slice(0, 300);
+      // Gmail contesta 403 también cuando se llega al tope de envíos de la cuenta. Ese se reintenta más tarde, como un
+      // 429; el texto no lleva el cuerpo, que repite el 403 y haría que la cola lo diera por perdido.
+      const tope = /rateLimitExceeded|dailyLimitExceeded|quotaExceeded|sending limit/i.exec(cuerpo);
+      if (r.status === 403 && tope) throw new Error(`Gmail 429: la cuenta llegó a su tope de envíos (${tope[0]})`);
+      throw new Error(`Gmail ${r.status}: ${cuerpo}`);
+    },
+  };
+}
+
+/**
+ * Cómo llegar a Gmail según los secretos. Si el proyecto tiene el conector «Gmail» de Lovable, va por él. Si no, por el
+ * OAuth propio, que necesita un GOOGLE_REFRESH_TOKEN sacado con el permiso de enviar (npm run token-google).
+ */
+export function transporteGmailDeEntorno(env: Record<string, string | undefined>, pedir?: typeof fetch): Transporte | null {
+  const lovable = env["LOVABLE_API_KEY"];
+  const conexion = env["GOOGLE_MAIL_API_KEY"] || env["GMAIL_API_KEY"];
+  if (lovable && conexion) {
+    return {
+      nombre: "lovable",
+      base: PASARELA_GMAIL,
+      async cabeceras() {
+        return { Authorization: `Bearer ${lovable}`, "X-Connection-Api-Key": conexion, "Content-Type": "application/json" };
+      },
+    };
+  }
+  const clientId = env["GOOGLE_CLIENT_ID"];
+  const clientSecret = env["GOOGLE_CLIENT_SECRET"];
+  const refreshToken = env["GOOGLE_REFRESH_TOKEN"];
+  if (clientId && clientSecret && refreshToken) {
+    const t = transporteOAuth({ clientId, clientSecret, refreshToken }, pedir);
+    return { ...t, base: API_GMAIL };
+  }
+  return null;
+}
+
+/**
+ * El cartero que dicen los secretos: CORREO_PROVEEDOR = resend | brevo | gmail | consola. Sin él, se elige solo: Resend
+ * o Brevo si está su clave, y Gmail si el proyecto tiene el conector «Gmail» de Lovable.
+ */
 export function carteroDeEntorno(env: Record<string, string | undefined>): Cartero | null {
-  const remitente = env.CORREO_REMITENTE ?? "";
-  const proveedor = env.CORREO_PROVEEDOR ?? (env.RESEND_API_KEY ? "resend" : env.BREVO_API_KEY ? "brevo" : "");
-  if (proveedor === "resend" && env.RESEND_API_KEY && remitente) return carteroResend(env.RESEND_API_KEY, remitente);
-  if (proveedor === "brevo" && env.BREVO_API_KEY && remitente) return carteroBrevo(env.BREVO_API_KEY, remitente);
+  const remitente = env["CORREO_REMITENTE"] ?? "";
+  const resend = env["RESEND_API_KEY"];
+  const brevo = env["BREVO_API_KEY"];
+  const gmailLovable = !!(env["LOVABLE_API_KEY"] && (env["GOOGLE_MAIL_API_KEY"] || env["GMAIL_API_KEY"]));
+  const proveedor = env["CORREO_PROVEEDOR"] || (resend ? "resend" : brevo ? "brevo" : gmailLovable ? "gmail" : "");
+  if (proveedor === "resend" && resend && remitente) return carteroResend(resend, remitente);
+  if (proveedor === "brevo" && brevo && remitente) return carteroBrevo(brevo, remitente);
+  if (proveedor === "gmail") {
+    const t = transporteGmailDeEntorno(env);
+    if (t) return carteroGmail(t, remitente || null);
+  }
   if (proveedor === "consola") return carteroConsola();
   return null;
 }

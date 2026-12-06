@@ -63,13 +63,56 @@ El correo sale en dos versiones a la vez, texto y HTML sencillo (párrafos, salt
 
 ## El proveedor
 
-Los correos salen por **Resend** o por **Brevo**. Los dos tienen plan gratis y piden verificar el dominio desde el que se envía (unos registros DNS que te dan en su panel), para que los correos no acaben en spam.
+Los correos salen por **Gmail**, por **Resend** o por **Brevo**. Los tres tienen plan gratis.
 
-1. Crea la cuenta, verifica tu dominio y saca la clave de la API.
-2. Secretos: `CORREO_PROVEEDOR=resend` (o `brevo`), `CORREO_REMITENTE=Tu Negocio <agenda@tudominio.com>` y `RESEND_API_KEY` (o `BREVO_API_KEY`).
-3. En Panel › Ajustes, «Responder a»: el correo al que llegan las respuestas de quien reserva (por ejemplo, el de atención). Sin él, responden al remitente.
+| | Gmail | Resend | Brevo |
+|---|---|---|---|
+| Desde qué dirección | La cuenta de Google que conectas | Tu dominio | Tu dominio |
+| Gratis | 500 al día (Gmail) o 2.000 (Google Workspace) | 3.000 al mes, 100 al día | 300 al día |
+| Qué hay que montar | El conector «Gmail» de Lovable o el permiso de enviar en Google Cloud | Verificar el dominio con unos registros DNS | Verificar el dominio con unos registros DNS |
+
+Gmail es lo más rápido de montar si el negocio ya tiene su cuenta de Google, y Resend o Brevo, lo mejor cuando se mandan muchos correos al día o tienen que salir desde una dirección del dominio propio.
+
+En Panel › Ajustes, «Responder a» es el correo al que llegan las respuestas de quien reserva (por ejemplo, el de atención). Sin él, responden al remitente. Vale con los tres proveedores.
 
 Con `CORREO_PROVEEDOR=consola`, los correos no salen: se apuntan en el registro de la función (para probar).
+
+### Gmail con el conector de Lovable
+
+Para webs de Lovable Cloud. El conector usa una sola cuenta de Google para toda la web, la del negocio.
+
+1. En Lovable, Conectores › Gmail, conecta la cuenta del negocio.
+2. Lovable deja en los secretos del proyecto `LOVABLE_API_KEY` y la clave de esa conexión. La agenda busca la clave como `GOOGLE_MAIL_API_KEY` o como `GMAIL_API_KEY`. Si en tus secretos aparece con otro nombre, crea uno de esos dos con el mismo valor.
+3. Sin `CORREO_PROVEEDOR` y sin claves de Resend o Brevo, la agenda elige Gmail sola. `CORREO_REMITENTE` es opcional (lo explica el último apartado).
+
+**Lo que falta comprobar.** La agenda envía por `https://connector-gateway.lovable.dev/google_mail/gmail/v1/users/me/messages/send`. Esa dirección sale de la del conector de Google Calendar (`google_calendar/calendar/v3`), que está probada, porque Lovable no publica la de Gmail. Antes de abrir la agenda al público, haz una reserva de prueba y mira que te llegue la confirmación. Si en `agenda_correos` sale «error» con un 404 o un 401, el conector no va por ahí: usa el OAuth propio, que es la forma segura.
+
+### Gmail con el OAuth propio
+
+Vale para cualquier web y usa el mismo cliente de Google Cloud que el calendario ([03-google-calendar.md](03-google-calendar.md)).
+
+1. En Google Cloud, en el proyecto del calendario, activa la API de Gmail: APIs y servicios › Biblioteca › Gmail API › Habilitar.
+2. Saca otra vez el token, ahora con el permiso de enviar:
+
+   ```bash
+   npm run token-google -- TU_CLIENT_ID TU_CLIENT_SECRET --gmail
+   ```
+
+   En la pantalla de Google deja marcadas las dos casillas, la del calendario y la de enviar correos. El permiso de enviar no deja leer ni borrar el correo de la cuenta. Si se queda una sin marcar, el script te avisa.
+3. Cambia el secreto `GOOGLE_REFRESH_TOKEN` por el nuevo (sirve para el calendario y para los correos) y añade `CORREO_PROVEEDOR=gmail`.
+
+Si el calendario va por el conector de Lovable y los correos por el OAuth propio, también funciona: pon los tres secretos `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` y `GOOGLE_REFRESH_TOKEN`, y `CORREO_PROVEEDOR=gmail`. Con el conector «Gmail» y el OAuth a la vez, los correos van por el conector.
+
+### Resend o Brevo
+
+1. Crea la cuenta, verifica tu dominio con los registros DNS que te dan en su panel (así los correos no acaban en spam) y saca la clave de la API.
+2. Secretos: `CORREO_PROVEEDOR=resend` (o `brevo`), `CORREO_REMITENTE=Tu Negocio <agenda@tudominio.com>` y `RESEND_API_KEY` (o `BREVO_API_KEY`).
+
+### El remitente
+
+Con Resend y Brevo, `CORREO_REMITENTE` es obligatorio y tiene que ser de tu dominio verificado.
+
+Con Gmail es opcional. Sin él, el correo sale con el nombre y la dirección de la cuenta de Google. Con él, puedes cambiar el nombre que se ve (`Tu Negocio <tucuenta@gmail.com>`). La dirección tiene que ser la de la cuenta o un alias que esa cuenta tenga en Gmail › Configuración › Cuentas › «Enviar como»; con otra, Gmail pone la de la cuenta.
 
 ## La cola
 
@@ -79,7 +122,7 @@ Los correos no se envían al reservar: se guardan en `agenda_correos` con su hor
 2. comprueba si cada uno sigue valiendo, lo rellena con la reserva como está ahora y lo envía;
 3. lo marca «enviado», «saltado» o «error».
 
-Un error del proveedor (demasiados envíos, el servicio caído) se reintenta hasta 5 veces, cada vez más tarde: 1, 4, 9 y 16 minutos. Un error del propio correo (dirección que no existe, remitente sin verificar: 400, 401, 403, 404 o 422) no se reintenta. Un correo que se queda «enviando» más de 10 minutos (la función se cortó a medias) se vuelve a tomar. A Resend se le pasa la clave del correo como `Idempotency-Key`, así un reintento nunca manda dos.
+Un error del proveedor (demasiados envíos, el servicio caído) se reintenta hasta 5 veces, cada vez más tarde: 1, 4, 9 y 16 minutos. El tope de envíos de una cuenta de Gmail entra aquí, aunque Gmail lo conteste con un 403. Un error del propio correo (dirección que no existe, remitente sin verificar, permiso que falta: 400, 401, 403, 404 o 422) no se reintenta. Un correo que se queda «enviando» más de 10 minutos (la función se cortó a medias) se vuelve a tomar. A Resend se le pasa la clave del correo como `Idempotency-Key`, así un reintento nunca manda dos. Gmail y Brevo no tienen esa clave: si el correo sale y la respuesta se pierde por el camino, el reintento lo manda otra vez (pasa muy pocas veces).
 
 Para ponerla en marcha, `supabase/cron.sql` una vez, con tu proyecto y tu `AGENDA_CRON_CLAVE` ([02-instalar.md](02-instalar.md)). Para ver cómo va:
 
