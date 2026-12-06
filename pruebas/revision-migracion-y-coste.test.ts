@@ -1,0 +1,64 @@
+// Revisión: la migración en un Postgres con los papeles de Supabase, dos veces, y el coste de calcular las horas.
+import { readFileSync } from "node:fs";
+import { PGlite } from "@electric-sql/pglite";
+import { describe, expect, it } from "vitest";
+import { libresPorHora, porDias, type Horario } from "../supabase/functions/_compartido/disponibilidad.ts";
+
+const MIGRACION_1 = readFileSync(new URL("../supabase/migrations/20261204000000_agenda.sql", import.meta.url), "utf8");
+const MIGRACION_2 = readFileSync(new URL("../supabase/migrations/20261206000000_arreglos_revision.sql", import.meta.url), "utf8");
+
+describe("revisión de la migración", () => {
+  it("con los papeles y los permisos por defecto de Supabase, dos veces seguidas", async () => {
+    const pg = new PGlite();
+    await pg.exec(`
+      create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
+      grant usage on schema public to anon, authenticated, service_role;
+      alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+      alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+      alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+      create publication supabase_realtime;
+    `);
+    // Dos pasadas completas (1, 2, 1, 2): tiene que poder ejecutarse otra vez sin romperse.
+    for (const m of [MIGRACION_1, MIGRACION_2, MIGRACION_1, MIGRACION_2]) await pg.exec(m);
+    const pub = await pg.query("select tablename from pg_publication_tables where pubname = 'supabase_realtime'");
+    expect(pub.rows).toEqual([{ tablename: "agenda_pulso" }]);
+    // anon no lee reservas ni llama funciones; sí lee el pulso.
+    const prueba = async (rol: string, sql: string) => {
+      try {
+        await pg.exec(`set role ${rol}; ${sql}; reset role;`);
+        return "ok";
+      } catch (e) {
+        await pg.exec("reset role");
+        return (e as Error).message;
+      }
+    };
+    expect(await prueba("anon", "select * from public.agenda_reservas")).toMatch(/permission denied/);
+    expect(await prueba("authenticated", "select public.agenda_panel('{}'::jsonb)")).toMatch(/permission denied/);
+    expect(await prueba("anon", "select public.agenda_datos('{\"slug\":\"x\"}'::jsonb)")).toMatch(/permission denied/);
+    expect(await prueba("anon", "select * from public.agenda_pulso")).toBe("ok");
+    expect(await prueba("anon", "insert into public.agenda_pulso (tabla) values ('x')")).toMatch(/permission denied/);
+    expect(await prueba("service_role", "select public.agenda_panel('{}'::jsonb)")).toBe("ok");
+    // La secuencia del pulso queda con los permisos por defecto para anon.
+    // Una función agenda_* ajena conserva sus permisos aunque se vuelva a ejecutar la migración.
+    await pg.exec("create function public.agenda_mia() returns int language sql as 'select 1'; grant execute on function public.agenda_mia() to anon;");
+    await pg.exec(MIGRACION_1);
+    await pg.exec(MIGRACION_2);
+    expect(await prueba("anon", "select public.agenda_mia()")).toBe("ok");
+  });
+});
+
+describe("revisión del coste de las horas", () => {
+  it("365 días, cada 5 minutos, 6 personas", () => {
+    const semana = [1, 2, 3, 4, 5, 6, 7].map((dia) => ({ dia, franjas: [{ desde: "00:00", hasta: "24:00" }] }));
+    const equipo: Horario[] = Array.from({ length: 6 }, (_, i) => ({ closer_id: `c${i}`, zona: i % 2 ? "America/Bogota" : "Europe/Madrid", semana, fechas: [], tope_dia: 5 }));
+    const reglas = { id: "e", zona: "Europe/Madrid", minutos: 30, intervalo: 5, antelacion_minutos: 0, dias_vista: 365, margen_antes: 0, margen_despues: 0, tope_dia: 40 };
+    const t0 = performance.now();
+    const libres = libresPorHora(reglas, new Date("2026-12-07T07:00:00Z"), equipo, new Map(), []);
+    const dias = porDias(libres, "Europe/Madrid");
+    const ms = performance.now() - t0;
+    expect(libres.size).toBeGreaterThan(100000);
+    expect(dias.length).toBeGreaterThan(300);
+    // Antes pasaba de 11 s; con margen para un ordenador cargado.
+    expect(ms).toBeLessThan(5000);
+  });
+});
