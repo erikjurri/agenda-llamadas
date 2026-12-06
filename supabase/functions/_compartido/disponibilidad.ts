@@ -8,7 +8,7 @@
 //   4. y no ha llegado a su máximo de llamadas de ese día.
 // Las horas salen de una sola rejilla en la zona del negocio: cada `intervalo` minutos desde las 00:00 (sin intervalo,
 // cada duración). Así tres personas libres a las 18:00 dan una sola «18:00», aunque cada una dé sus horas en su país.
-import { aUtc, DIA, diaMas, fechaLocal, MINUTO, minutosDe } from "./tiempo.ts";
+import { aUtc, claveDiaEn, DIA, diaMas, fechaLocal, MAX_DIAS_VISTA, MINUTO, minutosDe, zonaValida } from "./tiempo.ts";
 
 export type Franja = { desde: string; hasta: string };
 
@@ -78,18 +78,31 @@ export function franjasDelDia(h: Horario, clave: string, semana: number): Franja
 export function tramosDe(h: Horario, desde: number, hasta: number): Tramo[] {
   const primero = fechaLocal(new Date(desde - DIA), h.zona);
   const tramos: Tramo[] = [];
-  for (let i = 0; i < 400; i++) {
-    const f = diaMas(primero, i);
-    if (aUtc(f.anio, f.mes, f.dia, 0, 0, h.zona).getTime() > hasta) break;
+  const medianoche = (f: { anio: number; mes: number; dia: number }) => aUtc(f.anio, f.mes, f.dia, 0, 0, h.zona).getTime();
+  let f = diaMas(primero, 0);
+  let inicioDia = medianoche(f);
+  for (let i = 0; i < MAX_DIAS_VISTA + 40; i++) {
+    if (inicioDia > hasta) break;
+    const siguiente = diaMas(primero, i + 1);
+    const inicioSiguiente = medianoche(siguiente);
+    // Un día de 24 horas justas (casi todos): las horas son la medianoche más los minutos. El día que cambia el reloj
+    // (23 o 25 horas) se calcula hora a hora.
+    const normal = inicioSiguiente - inicioDia === DIA;
     for (const franja of franjasDelDia(h, f.clave, f.semana)) {
       const ini = minutosDe(franja.desde);
       const fin = minutosDe(franja.hasta);
       if (ini === null || fin === null || fin <= ini) continue;
-      tramos.push({
-        inicio: aUtc(f.anio, f.mes, f.dia, Math.floor(ini / 60), ini % 60, h.zona).getTime(),
-        fin: aUtc(f.anio, f.mes, f.dia, Math.floor(fin / 60), fin % 60, h.zona).getTime(),
-      });
+      tramos.push(
+        normal
+          ? { inicio: inicioDia + ini * MINUTO, fin: inicioDia + fin * MINUTO }
+          : {
+              inicio: aUtc(f.anio, f.mes, f.dia, Math.floor(ini / 60), ini % 60, h.zona).getTime(),
+              fin: aUtc(f.anio, f.mes, f.dia, Math.floor(fin / 60), fin % 60, h.zona).getTime(),
+            },
+      );
     }
+    f = siguiente;
+    inicioDia = inicioSiguiente;
   }
   tramos.sort((a, b) => a.inicio - b.inicio);
   const juntos: Tramo[] = [];
@@ -103,7 +116,7 @@ export function tramosDe(h: Horario, desde: number, hasta: number): Tramo[] {
 
 /** La ventana en que se ofrecen horas: desde la antelación mínima (o `desde`) hasta los días hacia delante (o `hasta`). */
 export function ventana(reglas: ReglasEvento, ahora: Date): Tramo {
-  const dias = Math.min(365, Math.max(1, reglas.dias_vista));
+  const dias = Math.min(MAX_DIAS_VISTA, Math.max(1, reglas.dias_vista));
   let inicio = ahora.getTime() + Math.max(0, reglas.antelacion_minutos) * MINUTO;
   let fin = ahora.getTime() + dias * DIA;
   const desde = reglas.desde ? Date.parse(reglas.desde) : NaN;
@@ -133,7 +146,15 @@ export function libresPorHora(
 
   // Las reservas de cada persona: la llamada y su bloqueo (la llamada con los márgenes de su evento), y cuántas tiene
   // cada día en su zona.
-  const zonaDe = new Map(equipo.map((h) => [h.closer_id, h.zona]));
+  const zonaEvento = zonaValida(reglas.zona) ? reglas.zona : "Europe/Madrid";
+  // Una zona que no existe (guardada a mano en la base) no tumba las horas de todos: esa persona usa la del evento.
+  const zonaDe = new Map(equipo.map((h) => [h.closer_id, zonaValida(h.zona) ? h.zona : zonaEvento]));
+  const diaDe = new Map<string, (ms: number) => string>();
+  const claveDia = (zona: string) => {
+    let f = diaDe.get(zona);
+    if (!f) diaDe.set(zona, (f = claveDiaEn(zona)));
+    return f;
+  };
   const llamadas = new Map<string, { llamada: Tramo; bloqueo: Tramo }[]>();
   const porDia = new Map<string, number>();
   const delEventoPorDia = new Map<string, number>();
@@ -143,7 +164,7 @@ export function libresPorHora(
     const fin = Date.parse(r.fin);
     if (Number.isNaN(inicio) || Number.isNaN(fin)) continue;
     if (r.evento_id === reglas.id) {
-      const dia = fechaLocal(new Date(inicio), reglas.zona).clave;
+      const dia = claveDia(zonaEvento)(inicio);
       delEventoPorDia.set(dia, (delEventoPorDia.get(dia) ?? 0) + 1);
     }
     if (!r.closer_id) {
@@ -159,40 +180,90 @@ export function libresPorHora(
       bloqueo: { inicio: inicio - (r.margen_antes ?? 0) * MINUTO, fin: fin + (r.margen_despues ?? 0) * MINUTO },
     });
     llamadas.set(r.closer_id, lista);
-    const k = `${r.closer_id}|${fechaLocal(new Date(inicio), zonaDe.get(r.closer_id) ?? reglas.zona).clave}`;
+    const k = `${r.closer_id}|${claveDia(zonaDe.get(r.closer_id) ?? zonaEvento)(inicio)}`;
     porDia.set(k, (porDia.get(k) ?? 0) + 1);
   }
 
-  const tramos = new Map(equipo.map((h) => [h.closer_id, tramosDe(h, v.inicio - DIA, v.fin + DIA)]));
+  // Por persona, todo ordenado una vez: las horas se recorren de menor a mayor, así que cada una avanza con su puntero en
+  // vez de repasar todos sus tramos en cada hora (con 365 días y una hora cada 5 minutos eran millones de comparaciones).
+  const personas = equipo.map((h) => ({
+    h,
+    zona: zonaDe.get(h.closer_id)!,
+    tramos: tramosDe({ ...h, zona: zonaDe.get(h.closer_id)! }, v.inicio - DIA, v.fin + DIA),
+    ocupado: juntarOcupado(ocupado.get(h.closer_id) ?? []),
+    llamadas: llamadas.get(h.closer_id) ?? [],
+    iTramo: 0,
+    iOcupado: 0,
+    // Las llamadas que ya tiene en el día en que se está mirando (se recalcula solo al cambiar de día).
+    dia: "",
+    delDia: 0,
+    claveDia: claveDia(zonaDe.get(h.closer_id)!),
+  }));
 
   // La rejilla del negocio, desde el día de antes (por las zonas que van por detrás) hasta el final de la ventana.
-  const hoy = fechaLocal(new Date(v.inicio), reglas.zona);
+  const hoy = fechaLocal(new Date(v.inicio), zonaEvento);
   const dias = Math.ceil((v.fin - v.inicio) / DIA) + 1;
   const candidatas: number[] = [];
-  for (let i = -1; i <= dias; i++) {
+  const inicios = [];
+  for (let i = -1; i <= dias + 1; i++) {
     const f = diaMas(hoy, i);
-    for (let m = 0; m < 24 * 60; m += paso) candidatas.push(aUtc(f.anio, f.mes, f.dia, Math.floor(m / 60), m % 60, reglas.zona).getTime());
+    inicios.push({ f, ms: aUtc(f.anio, f.mes, f.dia, 0, 0, zonaEvento).getTime() });
+  }
+  for (let k = 0; k + 1 < inicios.length; k++) {
+    const { f, ms } = inicios[k]!;
+    // Día de 24 horas justas: la rejilla es la medianoche más cada paso. El día que cambia el reloj, hora local a hora local.
+    if (inicios[k + 1]!.ms - ms === DIA) {
+      for (let m = 0; m < 24 * 60; m += paso) candidatas.push(ms + m * MINUTO);
+    } else {
+      for (let m = 0; m < 24 * 60; m += paso) candidatas.push(aUtc(f.anio, f.mes, f.dia, Math.floor(m / 60), m % 60, zonaEvento).getTime());
+    }
   }
   const vistas = new Set<number>();
+  const diaEvento = claveDia(zonaEvento);
 
   for (const t of candidatas.sort((a, b) => a - b)) {
     if (vistas.has(t) || t < v.inicio || t >= v.fin) continue;
     vistas.add(t);
-    if (reglas.tope_dia && (delEventoPorDia.get(fechaLocal(new Date(t), reglas.zona).clave) ?? 0) >= reglas.tope_dia) continue;
+    if (reglas.tope_dia && (delEventoPorDia.get(diaEvento(t)) ?? 0) >= reglas.tope_dia) continue;
     const llamada = { inicio: t, fin: t + dur };
     const conMargen = { inicio: t - reglas.margen_antes * MINUTO, fin: t + dur + reglas.margen_despues * MINUTO };
     const libres: string[] = [];
-    for (const h of equipo) {
-      if (!(tramos.get(h.closer_id) ?? []).some((x) => x.inicio <= llamada.inicio && llamada.fin <= x.fin)) continue;
-      if (h.tope_dia && (porDia.get(`${h.closer_id}|${fechaLocal(new Date(t), h.zona).clave}`) ?? 0) >= h.tope_dia) continue;
-      if ((ocupado.get(h.closer_id) ?? []).some((o) => pisa(conMargen, o))) continue;
-      if ((llamadas.get(h.closer_id) ?? []).some((o) => pisa(llamada, o.bloqueo) || pisa(conMargen, o.llamada))) continue;
-      libres.push(h.closer_id);
+    for (const p of personas) {
+      // El último tramo de su horario que ya empezó: la llamada tiene que caber entera en él.
+      while (p.iTramo + 1 < p.tramos.length && p.tramos[p.iTramo + 1]!.inicio <= llamada.inicio) p.iTramo++;
+      const tramo = p.tramos[p.iTramo];
+      if (!tramo || !(tramo.inicio <= llamada.inicio && llamada.fin <= tramo.fin)) continue;
+      if (p.h.tope_dia) {
+        const dia = p.claveDia(t);
+        if (dia !== p.dia) {
+          p.dia = dia;
+          p.delDia = porDia.get(`${p.h.closer_id}|${dia}`) ?? 0;
+        }
+        if (p.delDia >= p.h.tope_dia) continue;
+      }
+      // Lo ocupado, el primer tramo que aún no ha terminado: si empieza antes de que acabe la llamada con sus márgenes, pisa.
+      while (p.iOcupado < p.ocupado.length && p.ocupado[p.iOcupado]!.fin <= conMargen.inicio) p.iOcupado++;
+      const o = p.ocupado[p.iOcupado];
+      if (o && o.inicio < conMargen.fin) continue;
+      if (p.llamadas.some((x) => pisa(llamada, x.bloqueo) || pisa(conMargen, x.llamada))) continue;
+      libres.push(p.h.closer_id);
     }
-    const quitar = sinPersona.get(new Date(t).toISOString()) ?? 0;
-    if (libres.length > quitar) salida.set(new Date(t).toISOString(), libres);
+    if (libres.length === 0) continue;
+    const hora = new Date(t).toISOString();
+    if (libres.length > (sinPersona.get(hora) ?? 0)) salida.set(hora, libres);
   }
   return salida;
+}
+
+/** Los tramos ocupados de Google, ordenados y con los que se pisan unidos (los que solo se tocan siguen separados). */
+function juntarOcupado(tramos: readonly Tramo[]): Tramo[] {
+  const juntos: Tramo[] = [];
+  for (const t of [...tramos].sort((a, b) => a.inicio - b.inicio)) {
+    const ultimo = juntos[juntos.length - 1];
+    if (ultimo && t.inicio < ultimo.fin) ultimo.fin = Math.max(ultimo.fin, t.fin);
+    else juntos.push({ ...t });
+  }
+  return juntos;
 }
 
 export type DiaLibre = { dia: string; huecos: string[] };
@@ -200,9 +271,12 @@ export type DiaLibre = { dia: string; huecos: string[] };
 /** Las horas agrupadas por día de una zona, en orden. Cada hora una vez. */
 export function porDias(libres: ReadonlyMap<string, string[]>, zona: string): DiaLibre[] {
   const dias = new Map<string, string[]>();
+  const claveDia = claveDiaEn(zona);
   for (const h of [...libres.keys()].sort()) {
-    const d = fechaLocal(new Date(h), zona).clave;
-    dias.set(d, [...(dias.get(d) ?? []), h]);
+    const d = claveDia(Date.parse(h));
+    const lista = dias.get(d);
+    if (lista) lista.push(h);
+    else dias.set(d, [h]);
   }
   return [...dias.entries()].map(([dia, huecos]) => ({ dia, huecos }));
 }

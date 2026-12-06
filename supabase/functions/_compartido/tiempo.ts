@@ -68,8 +68,38 @@ export function fechaLocal(d: Date, zona: string): FechaLocal {
 
 /** Un día de calendario contado desde otro (n días después; n negativo, antes). */
 export function diaMas(base: { anio: number; mes: number; dia: number }, n: number): FechaLocal {
-  return fechaLocal(new Date(Date.UTC(base.anio, base.mes - 1, base.dia + n, 12)), "UTC");
+  // Cuenta de calendario pura: no hace falta Intl (es la parte que más se repite al calcular una ventana larga).
+  const d = new Date(Date.UTC(base.anio, base.mes - 1, base.dia + n, 12));
+  const anio = d.getUTCFullYear();
+  const mes = d.getUTCMonth() + 1;
+  const dia = d.getUTCDate();
+  const dos = (x: number) => String(x).padStart(2, "0");
+  return { anio, mes, dia, semana: d.getUTCDay() || 7, clave: `${String(anio).padStart(4, "0")}-${dos(mes)}-${dos(dia)}` };
 }
+
+/**
+ * La clave AAAA-MM-DD del día local de un instante en `zona`, sin llamar a Intl en cada instante: se guarda el día en que
+ * se está (de su medianoche local a la siguiente) y solo se recalcula al salir de él. Para recorrer miles de instantes.
+ */
+export function claveDiaEn(zona: string): (ms: number) => string {
+  let ini = 0;
+  let fin = -1;
+  let clave = "";
+  return (ms) => {
+    if (ms >= ini && ms < fin) return clave;
+    const f = fechaLocal(new Date(ms), zona);
+    clave = f.clave;
+    const s = diaMas(f, 1);
+    ini = aUtc(f.anio, f.mes, f.dia, 0, 0, zona).getTime();
+    fin = aUtc(s.anio, s.mes, s.dia, 0, 0, zona).getTime();
+    // Una medianoche que no existe en esa zona (el reloj salta a la 01:00) se corre una hora: no se fía del tramo.
+    if (fin <= ms || fechaLocal(new Date(fin - 1), zona).clave !== clave) fin = ms + 1;
+    return clave;
+  };
+}
+
+/** Los días hacia delante que se pueden ofrecer como máximo (lo que admite `dias_vista`). */
+export const MAX_DIAS_VISTA = 365;
 
 /** «18:30» → 1110 minutos desde las 00:00. «24:00» vale (fin del día). Lo demás, null. */
 export function minutosDe(hhmm: string): number | null {
