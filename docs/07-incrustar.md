@@ -35,6 +35,75 @@ function PaginaGestionar() {
 
 La ruta de gestionar tiene que ser `<ruta de reservar>/gestionar/:token`, porque los enlaces de los correos se forman así con la ruta de Ajustes.
 
+### En TanStack Start (el proyecto que crea Lovable hoy)
+
+Si tu proyecto tiene la carpeta `src/routes/` y el archivo `src/routeTree.gen.ts`, usa TanStack Start y no React Router. Aquí cada página es un archivo dentro de `src/routes/`, y el nombre del archivo es la dirección. El símbolo `$` marca la parte que cambia. No escribas el árbol de rutas a mano: `src/routeTree.gen.ts` se regenera solo al guardar los archivos nuevos (con `npm run dev` en marcha o al compilar).
+
+Crea estos tres archivos.
+
+`src/routes/reservar.$evento.tsx`:
+
+```tsx
+import { createFileRoute } from "@tanstack/react-router";
+import { ReservaLlamada } from "@/agenda";
+import { api, pulso } from "@/agenda/conexion";
+import "@/agenda/agenda.css";
+
+export const Route = createFileRoute("/reservar/$evento")({
+  // Lee ?incrustada para la versión que va dentro de un iframe.
+  validateSearch: (s: Record<string, unknown>): { incrustada?: boolean } => (s["incrustada"] !== undefined ? { incrustada: true } : {}),
+  head: () => ({ meta: [{ title: "Reservar una llamada" }] }),
+  component: PaginaReservar,
+});
+
+function PaginaReservar() {
+  const { evento } = Route.useParams();
+  const { incrustada } = Route.useSearch();
+  return <ReservaLlamada api={api} pulso={pulso} evento={evento} incrustada={!!incrustada} />;
+}
+```
+
+`src/routes/reservar.gestionar.$token.tsx`:
+
+```tsx
+import { createFileRoute } from "@tanstack/react-router";
+import { GestionarReserva } from "@/agenda";
+import { api, pulso } from "@/agenda/conexion";
+import "@/agenda/agenda.css";
+
+export const Route = createFileRoute("/reservar/gestionar/$token")({
+  // Esta página lleva el enlace privado de la persona: que ningún buscador la guarde.
+  head: () => ({ meta: [{ title: "Tu llamada" }, { name: "robots", content: "noindex" }] }),
+  component: PaginaGestionar,
+});
+
+function PaginaGestionar() {
+  const { token } = Route.useParams();
+  return <GestionarReserva api={api} pulso={pulso} token={token} />;
+}
+```
+
+`src/routes/panel.tsx`:
+
+```tsx
+import { createFileRoute } from "@tanstack/react-router";
+import { PanelAgenda } from "@/agenda";
+import { api, pulso } from "@/agenda/conexion";
+import "@/agenda/agenda.css";
+
+export const Route = createFileRoute("/panel")({
+  head: () => ({ meta: [{ title: "Agenda" }, { name: "robots", content: "noindex" }] }),
+  component: () => <PanelAgenda api={api} pulso={pulso} />,
+});
+```
+
+Lo que conviene saber:
+
+- **Cada ruta es un archivo, y la de gestionar no choca con la de reservar.** TanStack elige la más concreta, así que no importa el orden. Si tu proyecto ya tiene una zona privada con su entrada (`Marco`, `RequireAuth` o similar), envuelve `PanelAgenda` con ella, como en `docs/06-panel.md`.
+- **Qué corre en el servidor y qué en el navegador.** TanStack Start pinta la primera versión de cada página en el servidor. Los componentes de la agenda ya lo tienen previsto: lo que solo existe en el navegador (la hora de la persona, el aviso en directo de Supabase, el portapapeles, la dirección de la página) se lee dentro de efectos o detrás de una comprobación de `window`, y las horas se cargan después de pintar la página. No necesitas hacer nada. Si aun así aparece un error de hidratación en la consola, añade `ssr: false` dentro del `createFileRoute(...)` de esa ruta y la página se pintará solo en el navegador.
+- **Variables de entorno.** En `src/agenda/conexion.ts` se leen con corchetes, `import.meta.env["VITE_SUPABASE_URL"]`, y no con punto, para que compile con `noPropertyAccessFromIndexSignature` (la opción que llevan los `tsconfig` estrictos de Lovable).
+- **Los enlaces de los correos.** Salen de Panel › Ajustes › Ruta de la página de reservar. Con estos archivos la ruta es `/reservar` y no hay que tocarla.
+
 **Dentro de una página que ya existe**, por ejemplo debajo de la VSL de una landing, va el mismo componente con el evento fijo:
 
 ```tsx
@@ -59,6 +128,9 @@ Así un botón «Reservar mi llamada» de la misma página lleva a `#agenda` y l
 | `rutaGestionar` | La ruta de la página de gestionar, si no es `/reservar/gestionar`. |
 | `incrustada` | Dentro de un iframe: avisa a la página de fuera de su altura y de la reserva. |
 | `datosIniciales` | `{ nombre, email }` ya escritos, si tu web los tiene (de un test o un formulario anterior). |
+| `volver` | Una función. Pone el botón «Volver a mi llamada» al elegir otra hora. La usa la página de gestionar; en una web normal no hace falta. |
+
+`crearApi` (en `src/agenda/conexion.ts`) admite `tiempoMaximo`, los milisegundos que espera a que el servidor conteste antes de dar la petición por perdida (25000 por defecto). Si una reserva se pierde por la red o por tiempo, la agenda la reintenta sola con la misma clave de envío, así que nunca se duplica.
 
 Ejemplo con el píxel de Meta y la política de privacidad:
 

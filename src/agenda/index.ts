@@ -5,5 +5,5 @@ export { ReservaLlamada, type PropsReserva } from "./ReservaLlamada.tsx";
 export { GestionarReserva, type PropsGestionar } from "./GestionarReserva.tsx";
 export { PanelAgenda, type PropsPanel } from "./panel/PanelAgenda.tsx";
 export { crearApi, type AgendaApi, type Confirmacion, type OpcionesApi } from "./api.ts";
-export { escucharCambios, type FuentePulso } from "./pulso.ts";
+export { escucharCambios, usarPulso, type FuentePulso } from "./pulso.ts";
 export { TEXTOS, type Textos } from "./textos.ts";

@@ -8,7 +8,7 @@ import { fechaEn, fechaLocal, horaEn, zonaValida } from "../../supabase/function
 import type { EventoPublico, Pregunta } from "../../supabase/functions/_compartido/tipos.ts";
 import { correoValido, LIMITES, numeroValido, prefijoValido, validarRespuestas } from "../../supabase/functions/_compartido/validar.ts";
 import type { AgendaApi, Confirmacion, Horas } from "./api.ts";
-import { escucharCambios, type FuentePulso } from "./pulso.ts";
+import { type FuentePulso, usarPulso } from "./pulso.ts";
 import { TEXTOS, type Textos } from "./textos.ts";
 
 export type PropsReserva = {
@@ -16,22 +16,24 @@ export type PropsReserva = {
   /** El enlace del evento (su slug): «diagnostico» en /reservar/diagnostico. */
   evento: string;
   /** Para enterarse al momento de que otra persona reservó: { supabase } o { eventos: url } (servidor local). */
-  pulso?: FuentePulso;
+  pulso?: FuentePulso | undefined;
   /** La ruta de la página de gestionar, para los enlaces de cambiar y cancelar. */
-  rutaGestionar?: string;
+  rutaGestionar?: string | undefined;
+  /** Con esto, el paso de elegir hora enseña «Volver a mi llamada» (lo usa GestionarReserva al cambiar de hora). */
+  volver?: (() => void) | undefined;
   /** Cambiar de hora una reserva que ya existe (lo usa GestionarReserva). */
-  cambiar?: { token: string; actual: string; zona: string | null };
+  cambiar?: { token: string; actual: string; zona: string | null } | undefined;
   /** Se llama al confirmar (por ejemplo, para el píxel de Meta o Google Analytics). */
-  alConfirmar?: (c: Confirmacion) => void;
+  alConfirmar?: ((c: Confirmacion) => void) | undefined;
   /** De dónde viene la visita. Sin él, se leen los utm_* de la dirección. */
-  origen?: Record<string, string>;
+  origen?: Record<string, string> | undefined;
   /** Dentro de un iframe (agenda-incrustar.js): avisa a la página de su altura y de la reserva. */
-  incrustada?: boolean;
-  textos?: Partial<Textos>;
+  incrustada?: boolean | undefined;
+  textos?: Partial<Textos> | undefined;
   /** Un texto legal debajo del botón de confirmar (por ejemplo, el enlace a tu política de privacidad). */
-  avisoLegal?: ReactNode;
+  avisoLegal?: ReactNode | undefined;
   /** El nombre y el correo ya escritos, si tu web los tiene (por ejemplo, de un test o un formulario anterior). */
-  datosIniciales?: { nombre?: string; email?: string };
+  datosIniciales?: { nombre?: string | undefined; email?: string | undefined } | undefined;
 };
 
 type Paso = "elegir" | "datos" | "confirmada";
@@ -55,8 +57,8 @@ function origenDeLaDireccion(): Record<string, string> {
     const v = p.get(k);
     if (v) salida[k] = v.slice(0, 200);
   }
-  if (document.referrer) salida.referrer = document.referrer.slice(0, 200);
-  salida.pagina = window.location.pathname.slice(0, 200);
+  if (document.referrer) salida["referrer"] = document.referrer.slice(0, 200);
+  salida["pagina"] = window.location.pathname.slice(0, 200);
   return salida;
 }
 
@@ -106,6 +108,10 @@ export function ReservaLlamada(p: PropsReserva) {
   const titulo = useRef<HTMLHeadingElement>(null);
   const horaElegida = useRef<string | null>(null);
   horaElegida.current = hora;
+  // Mientras se confirma, la propia reserva lanza un aviso en directo: no es que otra persona se haya llevado la hora.
+  const confirmando = useRef(false);
+  const pasoActual = useRef<Paso>(paso);
+  pasoActual.current = paso;
 
   const cargar = useCallback(async () => {
     const h = await p.api.horas(p.evento);
@@ -115,8 +121,10 @@ export function ReservaLlamada(p: PropsReserva) {
     }
     setFallo(false);
     setHoras(h);
-    // La hora elegida ya no está: otra persona la acaba de reservar.
+    // La hora elegida ya no está: otra persona la acaba de reservar. No se mira mientras la propia reserva se confirma
+    // (su hora desaparece por ella misma) ni cuando ya está confirmada.
     const elegida = horaElegida.current;
+    if (confirmando.current || pasoActual.current === "confirmada") return;
     if (h.ok && elegida && !h.dias.some((d) => d.huecos.includes(elegida))) {
       setHora(null);
       setAviso(t.horaYaNo);
@@ -127,7 +135,7 @@ export function ReservaLlamada(p: PropsReserva) {
   useEffect(() => {
     void cargar();
   }, [cargar]);
-  useEffect(() => (paso === "confirmada" ? undefined : escucharCambios(p.pulso, () => void cargar())), [p.pulso, cargar, paso]);
+  usarPulso(paso === "confirmada" ? null : p.pulso, () => void cargar());
 
   const evento: EventoPublico | null = horas?.ok ? horas.evento : (horas?.evento ?? null);
   const acento = evento?.color ?? undefined;
@@ -175,8 +183,10 @@ export function ReservaLlamada(p: PropsReserva) {
 
   async function confirmarCambio() {
     if (!hora || !p.cambiar) return;
+    confirmando.current = true;
     setEnviando(true);
     const r = await p.api.cambiar(p.cambiar.token, hora, zona, clave.current);
+    confirmando.current = false;
     setEnviando(false);
     alTerminar(r);
   }
@@ -196,7 +206,10 @@ export function ReservaLlamada(p: PropsReserva) {
       }
       return;
     }
-    clave.current = nuevaClave();
+    // Si el servidor no contestó, la reserva pudo hacerse: se reintenta con la misma clave de envío y el servidor
+    // devuelve la que ya hizo en vez de duplicarla. En cualquier otro fallo se estrena una clave.
+    const sinRespuesta = r.motivo === "tiempo" || r.motivo === "red";
+    if (!sinRespuesta) clave.current = nuevaClave();
     if (r.motivo === "ocupada") {
       setHora(null);
       setPaso("elegir");
@@ -205,7 +218,7 @@ export function ReservaLlamada(p: PropsReserva) {
     } else if (r.motivo === "datos" && r.errores) {
       setErrores(r.errores);
       setAviso(t.revisaDatos);
-    } else setAviso(r.motivo === "demasiadas" ? t.demasiadas : t.errorReservar);
+    } else setAviso(r.motivo === "demasiadas" ? t.demasiadas : sinRespuesta ? t.sinRespuesta : t.errorReservar);
   }
 
   async function enviar(e: FormEvent) {
@@ -213,12 +226,12 @@ export function ReservaLlamada(p: PropsReserva) {
     if (!hora || !evento || enviando) return;
     // Las mismas reglas que el servidor: así los errores salen antes de enviar.
     const err: Record<string, string> = {};
-    if (datos.nombre.trim().length < 2) err.nombre = "Escribe tu nombre.";
-    if (!correoValido(datos.email)) err.email = "Revisa el correo: ahí te llega la confirmación.";
+    if (datos.nombre.trim().length < 2) err["nombre"] = "Escribe tu nombre.";
+    if (!correoValido(datos.email)) err["email"] = "Revisa el correo: ahí te llega la confirmación.";
     const conTelefono = evento.telefono === "obligatorio" || (evento.telefono === "opcional" && datos.numero.trim());
     if (conTelefono) {
-      if (!prefijoValido(datos.prefijo)) err.telefono = "Elige el prefijo de tu país.";
-      else if (!numeroValido(datos.numero)) err.telefono = "Revisa el número: de 6 a 15 cifras, sin el prefijo.";
+      if (!prefijoValido(datos.prefijo)) err["telefono"] = "Elige el prefijo de tu país.";
+      else if (!numeroValido(datos.numero)) err["telefono"] = "Revisa el número: de 6 a 15 cifras, sin el prefijo.";
     }
     const final = respuestasFinales(evento.preguntas, respuestas, otros);
     for (const [id, m] of Object.entries(validarRespuestas(evento.preguntas, final).errores)) err[`pregunta:${id}`] = m;
@@ -228,6 +241,7 @@ export function ReservaLlamada(p: PropsReserva) {
       return;
     }
     setAviso(null);
+    confirmando.current = true;
     setEnviando(true);
     const r = await p.api.reservar({
       evento: p.evento,
@@ -241,6 +255,7 @@ export function ReservaLlamada(p: PropsReserva) {
       origen: p.origen ?? origenDeLaDireccion(),
       web_site: datos.trampa,
     });
+    confirmando.current = false;
     setEnviando(false);
     alTerminar(r);
   }
@@ -303,6 +318,11 @@ export function ReservaLlamada(p: PropsReserva) {
 
           {paso === "elegir" && (
             <>
+              {p.volver && (
+                <button type="button" className="ag-volver" onClick={p.volver}>
+                  ← {t.volverALlamada}
+                </button>
+              )}
               <h2 className="ag-titulo" tabIndex={-1} ref={titulo}>
                 {p.cambiar ? t.eligeNueva : t.eligeDia}
               </h2>
@@ -366,10 +386,10 @@ export function ReservaLlamada(p: PropsReserva) {
               <h2 className="ag-titulo" tabIndex={-1} ref={titulo}>
                 {t.tusDatos}
               </h2>
-              <Campo id="ag-nombre" etiqueta={t.nombre} error={errores.nombre}>
-                <input id="ag-nombre" autoComplete="name" maxLength={LIMITES.nombre} value={datos.nombre} onChange={(e) => setDatos({ ...datos, nombre: e.target.value })} aria-invalid={!!errores.nombre} />
+              <Campo id="ag-nombre" etiqueta={t.nombre} error={errores["nombre"]}>
+                <input id="ag-nombre" autoComplete="name" maxLength={LIMITES.nombre} value={datos.nombre} onChange={(e) => setDatos({ ...datos, nombre: e.target.value })} aria-invalid={!!errores["nombre"]} />
               </Campo>
-              <Campo id="ag-email" etiqueta={t.email} ayuda={t.emailAyuda} error={errores.email}>
+              <Campo id="ag-email" etiqueta={t.email} ayuda={t.emailAyuda} error={errores["email"]}>
                 <input
                   id="ag-email"
                   type="email"
@@ -378,11 +398,11 @@ export function ReservaLlamada(p: PropsReserva) {
                   maxLength={LIMITES.email}
                   value={datos.email}
                   onChange={(e) => setDatos({ ...datos, email: e.target.value })}
-                  aria-invalid={!!errores.email}
+                  aria-invalid={!!errores["email"]}
                 />
               </Campo>
               {ev.telefono !== "no" && (
-                <Campo id="ag-numero" etiqueta={ev.telefono === "obligatorio" ? t.telefono : t.telefonoOpcional} error={errores.telefono}>
+                <Campo id="ag-numero" etiqueta={ev.telefono === "obligatorio" ? t.telefono : t.telefonoOpcional} error={errores["telefono"]}>
                   <div className="ag-telefono">
                     <select aria-label={t.prefijo} value={datos.prefijo} onChange={(e) => setDatos({ ...datos, prefijo: e.target.value })}>
                       {PAISES.map((pa) => (
@@ -399,7 +419,7 @@ export function ReservaLlamada(p: PropsReserva) {
                       aria-label={t.numero}
                       value={datos.numero}
                       onChange={(e) => setDatos({ ...datos, numero: e.target.value })}
-                      aria-invalid={!!errores.telefono}
+                      aria-invalid={!!errores["telefono"]}
                     />
                   </div>
                 </Campo>
@@ -498,9 +518,11 @@ function Mes(p: {
           ›
         </button>
       </div>
-      <div className="ag-rejilla" role="grid">
+      {/* Son botones sueltos dentro de un grupo, no una cuadrícula: un role="grid" promete filas, celdas y moverse con las
+          flechas. Cada día dice su día de la semana en su etiqueta, así que las iniciales de arriba son solo dibujo. */}
+      <div className="ag-rejilla" role="group" aria-label={`${NOMBRES_MES[mes - 1]} ${anio}`}>
         {INICIALES.map((l, i) => (
-          <span key={l} className="ag-dia-semana" role="columnheader" aria-label={NOMBRES_DIA[i]}>
+          <span key={l} className="ag-dia-semana" aria-hidden="true" title={NOMBRES_DIA[i]}>
             {l}
           </span>
         ))}
@@ -518,7 +540,7 @@ function Mes(p: {
               className={`ag-dia ${libre ? "ag-libre" : ""} ${elegido ? "ag-elegido" : ""}`}
               disabled={!libre}
               aria-pressed={elegido}
-              aria-label={`${i + 1} de ${NOMBRES_MES[mes - 1]}${libre ? "" : ", sin horas"}`}
+              aria-label={`${NOMBRES_DIA[(hueco + i) % 7]} ${i + 1} de ${NOMBRES_MES[mes - 1]}${libre ? "" : ", sin horas"}`}
               onClick={() => p.elegir(k)}
             >
               {i + 1}
@@ -574,7 +596,7 @@ function Lista(p: { dia: string; huecos: string[]; zona: string; hora: string | 
   );
 }
 
-function Campo(p: { id: string; etiqueta: string; ayuda?: string; error?: string; children: ReactNode }) {
+function Campo(p: { id: string; etiqueta: string; ayuda?: string | undefined; error?: string | undefined; children: ReactNode }) {
   return (
     <div className={`ag-campo ${p.error ? "ag-con-error" : ""}`}>
       <label htmlFor={p.id}>{p.etiqueta}</label>
@@ -590,7 +612,7 @@ function Campo(p: { id: string; etiqueta: string; ayuda?: string; error?: string
   );
 }
 
-function CampoPregunta(p: { p: Pregunta; valor: string | string[] | undefined; otro: string; error?: string; cambiar: (v: string | string[]) => void; cambiarOtro: (v: string) => void; t: Textos }) {
+function CampoPregunta(p: { p: Pregunta; valor: string | string[] | undefined; otro: string; error?: string | undefined; cambiar: (v: string | string[]) => void; cambiarOtro: (v: string) => void; t: Textos }) {
   const q = p.p;
   const id = `ag-p-${q.id}`;
   const etiqueta = `${q.texto}${q.obligatoria ? "" : " (opcional)"}`;

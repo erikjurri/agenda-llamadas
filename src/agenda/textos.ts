@@ -31,6 +31,7 @@ export const TEXTOS = {
   confirmando: "Confirmando…",
   horaOcupada: "Esa hora se acaba de ocupar. Elige otra, por favor.",
   horaYaNo: "La hora que habías elegido se acaba de ocupar. Elige otra, por favor.",
+  sinRespuesta: "El servidor tarda demasiado en contestar. Puede que la llamada ya esté reservada: pulsa otra vez el botón y, si ya estaba hecha, no se duplica.",
   revisaDatos: "Revisa los campos marcados.",
   demasiadas: "Has hecho muchos intentos seguidos. Espera un minuto y vuelve a probar.",
   errorReservar: "No hemos podido confirmar la llamada. Vuelve a intentarlo en un momento.",
@@ -58,6 +59,10 @@ export const TEXTOS = {
   noCancelar: "No, mantenerla",
   cancelando: "Cancelando…",
   canceladaOk: "Llamada cancelada. Te llegará un correo con la confirmación.",
+  volverALlamada: "Volver a mi llamada",
+  errorGestion: "No hemos podido cargar tu reserva. Revisa tu conexión y vuelve a intentarlo.",
+  errorCancelar: "No hemos podido cancelar la llamada. Vuelve a intentarlo en un momento.",
+  noSePuedeCancelar: "Esta llamada ya no se puede cancelar desde aquí. Si hace falta, escríbenos.",
   noEncontrada: "No encontramos esta reserva. Revisa el enlace del correo.",
 };
 

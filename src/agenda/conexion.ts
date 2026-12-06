@@ -9,10 +9,10 @@ import { crearApi } from "./api.ts";
 import type { FuentePulso } from "./pulso.ts";
 
 const env = import.meta.env as Record<string, string | undefined>;
-const URL_SUPABASE = env.VITE_SUPABASE_URL ?? "";
-const CLAVE_PUBLICA = env.VITE_SUPABASE_PUBLISHABLE_KEY ?? env.VITE_SUPABASE_ANON_KEY ?? "";
+const URL_SUPABASE = env["VITE_SUPABASE_URL"] ?? "";
+const CLAVE_PUBLICA = env["VITE_SUPABASE_PUBLISHABLE_KEY"] ?? env["VITE_SUPABASE_ANON_KEY"] ?? "";
 /** Con el servidor local (npm run local) no hay Supabase: todo va a /functions/v1 de la misma web. */
-const LOCAL = env.VITE_AGENDA_LOCAL === "1" || !URL_SUPABASE;
+const LOCAL = env["VITE_AGENDA_LOCAL"] === "1" || !URL_SUPABASE;
 
 export const supabase = LOCAL ? null : createClient(URL_SUPABASE, CLAVE_PUBLICA);
 

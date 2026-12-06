@@ -2,6 +2,7 @@
 // pedir las horas. Con Supabase Realtime en producción y con EventSource en el servidor local. El aviso no lleva datos:
 // solo «algo cambió». Cada página espera un rato al azar (de 0,3 a 1 segundo) antes de volver a pedir, para que cien
 // páginas abiertas no pidan las horas en el mismo milisegundo.
+import { useEffect, useRef } from "react";
 
 /** Lo mínimo de un cliente de Supabase que hace falta (supabase-js v2). */
 export type ClienteRealtime = {
@@ -48,4 +49,20 @@ export function escucharCambios(fuente: FuentePulso, alCambiar: () => void): () 
     document.removeEventListener("visibilitychange", alVolver);
     cerrar();
   };
+}
+
+/**
+ * Lo mismo para un componente de React. El canal solo se rehace cuando cambia lo que importa: el cliente de Supabase o
+ * la dirección de los eventos. Que la web que la incrusta escriba `pulso={{ supabase }}` (un objeto nuevo en cada
+ * render) o que `alCambiar` sea otra función en cada render no cambia de canal.
+ */
+export function usarPulso(fuente: FuentePulso, alCambiar: () => void): void {
+  const ultima = useRef(alCambiar);
+  ultima.current = alCambiar;
+  const cliente = fuente && "supabase" in fuente ? fuente.supabase : null;
+  const eventos = fuente && "eventos" in fuente ? fuente.eventos : null;
+  useEffect(() => {
+    const f: FuentePulso = cliente ? { supabase: cliente } : eventos ? { eventos } : null;
+    return escucharCambios(f, () => ultima.current());
+  }, [cliente, eventos]);
 }

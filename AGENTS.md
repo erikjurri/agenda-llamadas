@@ -8,7 +8,7 @@ El resultado: la página de reservar en `https://<web>/reservar/<evento>` (o den
 
 1. Lee `README.md`, `docs/02-instalar.md` y `docs/07-incrustar.md`.
 2. Mira el proyecto de destino:
-   - El marco: React con Vite, el enrutador que usa (`react-router-dom`, TanStack Router…) y si tiene el alias `@/` hacia `src/`.
+   - El marco y su enrutador, que decide cómo se hacen las rutas del paso 4: si existe `src/routes/` con `src/routeTree.gen.ts` (lo habitual en los proyectos nuevos de Lovable), es TanStack Start; si `package.json` lleva `react-router-dom`, es React Router. Mira también si tiene el alias `@/` hacia `src/` y qué `tsconfig` compila `src/`.
    - Supabase: en Lovable Cloud existen `src/integrations/supabase/client.ts`, `supabase/config.toml` y `.env` con `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY`.
    - La zona privada: si ya tiene Supabase Auth y un CRM o un panel, el panel de la agenda puede ir dentro.
    - El Calendly que hay ahora: busca `calendly` en `src/` y en `index.html` (paso 5).
@@ -48,6 +48,8 @@ Los archivos importan con la extensión (`./api.ts`), como pide Deno en las func
 
 `src/agenda/` importa tipos y funciones de `supabase/functions/_compartido/`. Es código sin dependencias y funciona igual en el navegador.
 
+Los `tsconfig` de los proyectos de Lovable son estrictos (`strict`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`, `noImplicitReturns`). `src/agenda/` y los archivos de `supabase/functions/_compartido/` que importa compilan con todo eso, así que no hace falta aflojar el `tsconfig`: si sale un error dentro de esos archivos, es un fallo de la copia. Para comprobarlo: `npx tsc --noEmit -p tsconfig.app.json` (o el `tsconfig` que incluya `src/`). Las funciones de Deno (`agenda`, `agenda-panel`, `agenda-correos`) quedan fuera de esa comprobación.
+
 ## 3. La conexión
 
 `src/agenda/conexion.ts` crea su propio cliente de Supabase. En un proyecto que ya tiene el suyo (Lovable), cambia el archivo entero por este, para que el panel use la misma sesión que el resto de la web:
@@ -58,8 +60,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { crearApi } from "./api.ts";
 import type { FuentePulso } from "./pulso.ts";
 
-const URL_SUPABASE = import.meta.env.VITE_SUPABASE_URL as string;
-const CLAVE_PUBLICA = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
+const URL_SUPABASE = import.meta.env["VITE_SUPABASE_URL"] as string;
+const CLAVE_PUBLICA = import.meta.env["VITE_SUPABASE_PUBLISHABLE_KEY"] as string;
 
 export { supabase };
 export const api = crearApi({
@@ -73,7 +75,12 @@ export const esLocal = false;
 
 ## 4. Las rutas
 
-Con el enrutador del proyecto, tres rutas. La de gestionar va antes que la de reservar. Ejemplo con React Router en `docs/07-incrustar.md#en-tu-proyecto-de-react`. Importa el CSS una vez: `import "@/agenda/agenda.css";`.
+Tres rutas, con el enrutador que encontraste en el paso 0. Importa el CSS en cada una: `import "@/agenda/agenda.css";`.
+
+- **TanStack Start** (hay `src/routes/`): crea `src/routes/reservar.$evento.tsx`, `src/routes/reservar.gestionar.$token.tsx` y `src/routes/panel.tsx`, con el código listo de `docs/07-incrustar.md#en-tanstack-start-el-proyecto-que-crea-lovable-hoy`. No toques `src/routeTree.gen.ts`: se regenera solo.
+- **React Router**: con `<Route>`, y la de gestionar antes que la de reservar. Ejemplo en `docs/07-incrustar.md#2-en-tu-proyecto-de-react`.
+
+Las tres hacen lo mismo:
 
 - `/reservar/:evento` → `<ReservaLlamada api={api} pulso={pulso} evento={evento} incrustada={?incrustada} />`
 - `/reservar/gestionar/:token` → `<GestionarReserva api={api} pulso={pulso} token={token} />`
@@ -119,6 +126,10 @@ Las preguntas que tenía el Calendly, su duración, su antelación y sus correos
 `docs/03-google-calendar.md`: cada persona del equipo comparte su calendario con la cuenta del negocio con «Hacer cambios en eventos», y la cuenta del negocio se conecta (OAuth propio con `npm run token-google`, o el conector de Google Calendar de Lovable). Lo hace la persona: el agente le da los pasos.
 
 Después, en el panel, con los datos del paso 0: Ajustes, Equipo (cada persona con su horario), Google Calendar (todo en verde) y Eventos.
+
+## 7 bis. Conectar con el CRM
+
+Si el proyecto tiene un CRM propio en el mismo Supabase (tablas de contactos, etapas) y la persona quiere que las reservas lleguen a sus fichas, sigue `docs/13-conectar-con-tu-crm.md`: una migración nueva con un disparador sobre `agenda_reservas`. Pregúntale antes cómo se llaman sus tablas y en qué etapa debe quedar cada ficha al reservar, cancelar y marcar «Asistió» o «No vino». No edites la migración de la agenda.
 
 ## 8. Comprobar
 
