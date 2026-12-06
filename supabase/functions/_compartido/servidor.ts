@@ -21,22 +21,26 @@ import {
   reservar,
   vistaGestion,
 } from "./reservar.ts";
-import { MINUTO } from "./tiempo.ts";
+import { origenPermitido } from "./entorno.ts";
+import { MINUTO, zonaValida } from "./tiempo.ts";
 import type { Closer } from "./tipos.ts";
 import { esClaveGestion, esSlug, esUuid } from "./validar.ts";
 
 // ───────────────────────── Respuestas ─────────────────────────
 
 export type OpcionesHttp = {
-  /** Qué webs pueden llamar a las funciones (AGENDA_ORIGENES, separadas por comas). Vacío: cualquiera. */
+  /** Qué webs pueden llamar a las funciones (AGENDA_ORIGENES, separadas por comas; admite `https://*.dominio.com`). Vacío: cualquiera. */
   origenes?: string[];
 };
 
 function cabecerasCors(req: Request, o: OpcionesHttp): Record<string, string> {
   const origen = req.headers.get("origin") ?? "";
-  const permitido = !o.origenes?.length ? "*" : o.origenes.includes(origen) ? origen : o.origenes[0]!;
+  const lista = o.origenes ?? [];
+  // Sin lista, cualquiera. Con lista, solo la web que llama si está en ella; si no, se devuelve el primer origen fijo
+  // (sin comodines) para que el navegador la rechace, o ninguno si todos llevan comodín.
+  const permitido = !lista.length ? "*" : origenPermitido(origen, lista) ? origen : (lista.find((x) => !x.includes("*")) ?? null);
   return {
-    "Access-Control-Allow-Origin": permitido,
+    ...(permitido ? { "Access-Control-Allow-Origin": permitido } : {}),
     "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-agenda-clave",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Max-Age": "86400",
@@ -116,13 +120,14 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
 
   async function intentar(req: Request, entrada: EntradaReserva, cambiar: ReservaConContexto | null): Promise<Response> {
     if (!topeReservas.cabe(ipDe(req))) return json(req, o, { ok: false, motivo: "demasiadas" }, 429, { "Retry-After": "60" });
-    const email = entrada.email.trim().toLowerCase();
-    if (email && !cambiar && (await deps.base.contador(`reservar:${email}`, 3600)) > topeCorreo) {
-      return json(req, o, { ok: false, motivo: "demasiadas" }, 429, { "Retry-After": "3600" });
-    }
-    const r = await reservar(deps, entrada, cambiar);
+    // El tope por correo cuenta cuando el correo ya está validado: un envío con un campo mal escrito, que no reserva nada,
+    // no gasta ninguno de los intentos de la hora.
+    const r = await reservar(deps, entrada, cambiar, {
+      alValidar: async (email) => (await deps.base.contador(`reservar:${email}`, 3600)) <= topeCorreo,
+    });
     if (r.ok) return json(req, o, respuestaConfirmada(r));
-    const estado = r.motivo === "no_existe" ? 404 : r.motivo === "datos" ? 422 : r.motivo === "ocupada" || r.motivo === "cerrado" || r.motivo === "no_se_puede_cambiar" ? 409 : 500;
+    if (r.motivo === "demasiadas") return json(req, o, { ok: false, motivo: "demasiadas" }, 429, { "Retry-After": "3600" });
+    const estado = r.motivo === "no_existe" ? 404 : r.motivo === "datos" ? 422 : r.motivo === "ocupada" || r.motivo === "cerrado" || r.motivo === "no_se_puede_cambiar" || r.motivo === "otra_reserva" ? 409 : 500;
     return json(req, o, { ok: false, motivo: r.motivo, errores: r.errores ?? null }, estado);
   }
 
@@ -261,8 +266,17 @@ export function icsDe(c: ReservaConContexto, deps: Pick<Deps, "funciones" | "web
 export type Rol = { rol: "admin" | "closer"; closer_id: string | null };
 
 export type OpcionesPanel = OpcionesHttp & {
-  /** El correo de quien pide, sacado de su sesión (Supabase Auth). null: sin sesión. */
-  quienEs: (req: Request) => Promise<string | null>;
+  /**
+   * Quién pide, sacado de su sesión (Supabase Auth): su correo, o su correo con el id de su usuario. Con el id, la base
+   * comprueba también que la cuenta es la que se ató a ese correo al darlo de alta, y no otra creada con el mismo.
+   * null: sin sesión.
+   */
+  quienEs: (req: Request) => Promise<string | { email: string; usuario_id: string } | null>;
+  /**
+   * Prepara la cuenta de una persona nueva del equipo y devuelve su id de usuario, para atarlo a su correo en
+   * agenda_equipo. Sin esto, el alta del equipo se ata al usuario que ya exista con ese correo (si hay).
+   */
+  vincular?: (email: string) => Promise<string | null>;
   forma: "oauth" | "lovable" | null;
 };
 
@@ -275,9 +289,10 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
   return async (req) => {
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cabecerasCors(req, o) });
     if (req.method !== "POST") return json(req, o, { ok: false, error: "Usa POST." }, 405);
-    const email = await o.quienEs(req).catch(() => null);
-    if (!email) return json(req, o, { ok: false, error: "Entra con tu cuenta." }, 401);
-    const rol = (await rpc("agenda_rol", { email })) as Rol | null;
+    const quien = await o.quienEs(req).catch(() => null);
+    if (!quien) return json(req, o, { ok: false, error: "Entra con tu cuenta." }, 401);
+    const email = typeof quien === "string" ? quien : quien.email;
+    const rol = (await rpc("agenda_rol", { email, ...(typeof quien === "string" ? {} : { usuario_id: quien.usuario_id }) })) as Rol | null;
     if (!rol) return json(req, o, { ok: false, error: "Tu cuenta no está en el equipo de la agenda. Pide a una persona admin que te añada." }, 403);
     const b = await cuerpoDe(req);
     const accion = texto(b.accion, 40);
@@ -293,23 +308,36 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
           }
           return ok({ ok: true, rol, ...todo });
         }
-        case "evento_guardar":
+        case "evento_guardar": {
+          const zonaMala = zonaMalaDe((b.evento as { zona?: unknown } | null | undefined)?.zona);
+          if (zonaMala) return ok({ ok: false, error: zonaMala });
           deps.cache?.olvidar("ocupado|");
           return ok(await rpc("agenda_evento_guardar", { evento: b.evento, ...(Array.isArray(b.closers) ? { closers: b.closers } : {}) }));
+        }
         case "evento_borrar":
           return ok(await rpc("agenda_evento_borrar", { id: b.id }));
         case "evento_duplicar":
           return ok(await rpc("agenda_evento_duplicar", { id: b.id }));
-        case "closer_guardar":
+        case "closer_guardar": {
+          const zonaMala = zonaMalaDe((b.closer as { zona?: unknown } | null | undefined)?.zona);
+          if (zonaMala) return ok({ ok: false, error: zonaMala });
           deps.cache?.olvidar("");
           return ok(await rpc("agenda_closer_guardar", { closer: b.closer, horario: b.horario ?? {}, ...(Array.isArray(b.eventos) ? { eventos: b.eventos } : {}) }));
+        }
         case "closer_borrar":
           return ok(await rpc("agenda_closer_borrar", { id: b.id }));
-        case "mis_horas":
+        case "mis_horas": {
           if (!rol.closer_id) return ok({ ok: false, error: "Tu correo no coincide con el de ninguna persona del equipo." });
+          const zonaMala = zonaMalaDe(b.zona);
+          if (zonaMala) return ok({ ok: false, error: zonaMala });
           return ok(await rpc("agenda_mis_horas_guardar", { closer_id: rol.closer_id, horario: b.horario ?? {}, zona: b.zona ?? null }));
-        case "equipo_guardar":
-          return ok(await rpc("agenda_equipo_guardar", { email: b.email, rol: b.rol, quitar: b.quitar === true }));
+        }
+        case "equipo_guardar": {
+          const quitar = b.quitar === true;
+          // Al dar de alta, la cuenta de esa persona se ata a su correo: solo su usuario entra con él.
+          const usuario = !quitar && o.vincular && typeof b.email === "string" ? await o.vincular(b.email.trim().toLowerCase()).catch(() => null) : null;
+          return ok(await rpc("agenda_equipo_guardar", { email: b.email, rol: b.rol, quitar, ...(usuario ? { usuario_id: usuario } : {}) }));
+        }
         case "ajustes_guardar":
           return ok(await rpc("agenda_ajustes_guardar", b.ajustes ?? {}));
         case "reservas":
@@ -321,6 +349,8 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
               busca: texto(b.busca, 100),
               pruebas: b.pruebas === true,
               closer_id: rol.rol === "closer" ? rol.closer_id : b.closer_id,
+              // Una persona del equipo solo ve sus llamadas; si su cuenta no tiene ficha, no ve ninguna.
+              solo_mias: rol.rol === "closer",
             }),
           });
         case "reserva_asignar": {
@@ -365,7 +395,7 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
         case "reserva_resultado": {
           const c = await reservaDe(b.id);
           if (!c) return ok({ ok: false, error: "Esa reserva ya no existe." });
-          if (rol.rol === "closer" && c.reserva.closer_id !== rol.closer_id) return ok({ ok: false, error: "Esa llamada no es tuya." });
+          if (rol.rol === "closer" && (!rol.closer_id || c.reserva.closer_id !== rol.closer_id)) return ok({ ok: false, error: "Esa llamada no es tuya." });
           const resultado = b.resultado === "asistio" || b.resultado === "no_vino" ? b.resultado : null;
           await deps.base.actualizar(c.reserva.id, { resultado });
           if (resultado === "no_vino") {
@@ -388,6 +418,12 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
       return json(req, o, { ok: false, error: "Algo ha fallado al guardar. Vuelve a intentarlo; si se repite, mira el registro de la función agenda-panel." }, 500);
     }
   };
+}
+
+/** El aviso para el panel si la zona horaria no existe; null si vale (o no viene: la base pone la suya). */
+function zonaMalaDe(zona: unknown): string | null {
+  if (zona === undefined || zona === null || zona === "") return null;
+  return typeof zona === "string" && zonaValida(zona) ? null : "Esa zona horaria no existe. Elige una de la lista, por ejemplo Europe/Madrid.";
 }
 
 /** Un correo a una persona del equipo por un cambio hecho en el panel. */
@@ -424,56 +460,77 @@ export async function enviarCorreos(deps: Deps, cartero: Cartero, lote = 50): Pr
   informe.tomados = tomados.length;
   const ahora = deps.ahora();
   for (const t of tomados) {
-    const c = t.contexto;
-    const plantilla = t.plantilla as NombrePlantilla;
-    if (!c || !NOMBRES_PLANTILLAS.includes(plantilla)) {
-      await deps.base.resultadoCorreo(t.id, "saltado", "La reserva ya no existe");
-      informe.saltados += 1;
-      continue;
-    }
-    const datos = t.datos as { inicio_programado?: string | null; closer_programado?: string | null; motivo?: string | null; closer_id?: string | null };
-    if (!sigueValiendo(plantilla, c.reserva, { ...datos, otra_futura: t.otra_futura }, ahora)) {
-      await deps.base.resultadoCorreo(t.id, "saltado", "La reserva cambió: este correo ya no vale");
-      informe.saltados += 1;
-      continue;
-    }
-    // A la persona del equipo: la que dice el correo (al pasar una llamada a otra, la de antes recibe su aviso).
-    let closer = c.closer;
-    if (t.para === "closer" && datos.closer_id && datos.closer_id !== c.closer?.id) {
-      closer = (await deps.base.rpc("agenda_closer", { id: datos.closer_id })) as Closer | null;
-    }
-    const para = t.para === "closer" ? closer?.email : c.reserva.email;
-    if (!para || para.endsWith("@invalid")) {
-      await deps.base.resultadoCorreo(t.id, "saltado", "Sin correo al que mandarlo");
-      informe.saltados += 1;
-      continue;
-    }
-    const v = variablesDe({ reserva: c.reserva, evento: c.evento, closer: t.para === "closer" ? closer : c.closer, ajustes: c.ajustes, enlaces: enlacesDe(deps, c.ajustes), motivo: datos.motivo });
-    if (t.para === "closer" && closer) v.closer = closer.nombre;
-    const correo = componer(plantilla, v, c.evento.correos, c.evento.color);
-    if (!correo) {
-      await deps.base.resultadoCorreo(t.id, "saltado", "Plantilla apagada en este evento");
-      informe.saltados += 1;
-      continue;
-    }
+    // Un correo que falla (una zona mala, un dato raro) se apunta con su error y no frena al resto de la cola.
     try {
-      await cartero.enviar({
-        para,
-        nombre: t.para === "closer" ? closer?.nombre : c.reserva.nombre,
-        asunto: correo.asunto,
-        texto: correo.texto,
-        html: correo.html,
-        responderA: t.para === "persona" ? c.ajustes.responder_a : null,
-        clave: t.clave,
+      const c = t.contexto;
+      const plantilla = t.plantilla as NombrePlantilla;
+      if (!c || !NOMBRES_PLANTILLAS.includes(plantilla)) {
+        await deps.base.resultadoCorreo(t.id, "saltado", "La reserva ya no existe");
+        informe.saltados += 1;
+        continue;
+      }
+      const datos = t.datos as { inicio_programado?: string | null; closer_programado?: string | null; motivo?: string | null; closer_id?: string | null };
+      if (!sigueValiendo(plantilla, c.reserva, { ...datos, otra_futura: t.otra_futura }, ahora)) {
+        await deps.base.resultadoCorreo(t.id, "saltado", "La reserva cambió: este correo ya no vale");
+        informe.saltados += 1;
+        continue;
+      }
+      // A la persona del equipo: la que dice el correo (al pasar una llamada a otra, la de antes recibe su aviso).
+      let closer = c.closer;
+      if (t.para === "closer" && datos.closer_id && datos.closer_id !== c.closer?.id) {
+        closer = (await deps.base.rpc("agenda_closer", { id: datos.closer_id })) as Closer | null;
+      }
+      const para = t.para === "closer" ? closer?.email : c.reserva.email;
+      if (!para || para.endsWith("@invalid")) {
+        await deps.base.resultadoCorreo(t.id, "saltado", "Sin correo al que mandarlo");
+        informe.saltados += 1;
+        continue;
+      }
+      // Una zona guardada que no existe (a mano en la base) no puede impedir el correo: se usa la del evento.
+      const zonaEvento = zonaValida(c.evento.zona) ? c.evento.zona : "Europe/Madrid";
+      const sana = (z: string | null | undefined) => (zonaValida(z) ? z : null);
+      const evento = { ...c.evento, zona: zonaEvento };
+      const reserva = { ...c.reserva, zona: sana(c.reserva.zona) };
+      const aQuien = t.para === "closer" ? closer : c.closer;
+      const v = variablesDe({
+        reserva,
+        evento,
+        closer: aQuien ? { ...aQuien, zona: sana(aQuien.zona) ?? zonaEvento } : aQuien,
+        ajustes: c.ajustes,
+        enlaces: enlacesDe(deps, c.ajustes),
+        motivo: datos.motivo,
       });
-      await deps.base.resultadoCorreo(t.id, "enviado");
-      informe.enviados += 1;
+      if (t.para === "closer" && closer) v.closer = closer.nombre;
+      const correo = componer(plantilla, v, c.evento.correos, c.evento.color);
+      if (!correo) {
+        await deps.base.resultadoCorreo(t.id, "saltado", "Plantilla apagada en este evento");
+        informe.saltados += 1;
+        continue;
+      }
+      try {
+        await cartero.enviar({
+          para,
+          nombre: t.para === "closer" ? closer?.nombre : c.reserva.nombre,
+          asunto: correo.asunto,
+          texto: correo.texto,
+          html: correo.html,
+          responderA: t.para === "persona" ? c.ajustes.responder_a : null,
+          clave: t.clave,
+        });
+        await deps.base.resultadoCorreo(t.id, "enviado");
+        informe.enviados += 1;
+      } catch (e) {
+        const motivo = e instanceof Error ? e.message : String(e);
+        // Un 4xx que no sea un tope (correo mal escrito, remitente sin verificar) no se arregla reintentando.
+        const reintentar = !/\b(400|401|403|404|422)\b/.test(motivo);
+        await deps.base.resultadoCorreo(t.id, "error", motivo, reintentar);
+        deps.log("[agenda] no se pudo enviar un correo", { correo: t.id, plantilla, motivo });
+        informe.errores += 1;
+      }
     } catch (e) {
       const motivo = e instanceof Error ? e.message : String(e);
-      // Un 4xx que no sea un tope (correo mal escrito, remitente sin verificar) no se arregla reintentando.
-      const reintentar = !/\b(400|401|403|404|422)\b/.test(motivo);
-      await deps.base.resultadoCorreo(t.id, "error", motivo, reintentar);
-      deps.log("[agenda] no se pudo enviar un correo", { correo: t.id, plantilla, motivo });
+      await deps.base.resultadoCorreo(t.id, "error", motivo, true).catch(() => undefined);
+      deps.log("[agenda] no se pudo preparar un correo", { correo: t.id, plantilla: t.plantilla, motivo });
       informe.errores += 1;
     }
   }

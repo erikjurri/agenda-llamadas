@@ -7,11 +7,13 @@ import { CacheAgenda } from "../supabase/functions/_compartido/cache.ts";
 import { ErrorGoogle, type EntradaLista, type EventoNuevo, type GoogleCalendar } from "../supabase/functions/_compartido/google.ts";
 import type { Deps } from "../supabase/functions/_compartido/reservar.ts";
 
-const MIGRACION = readFileSync(new URL("../supabase/migrations/20261204000000_agenda.sql", import.meta.url), "utf8");
+export const MIGRACION_1 = readFileSync(new URL("../supabase/migrations/20261204000000_agenda.sql", import.meta.url), "utf8");
+export const MIGRACION_2 = readFileSync(new URL("../supabase/migrations/20261206000000_arreglos_revision.sql", import.meta.url), "utf8");
 
 export async function baseDePrueba(): Promise<{ pg: PGlite; rpc: Rpc }> {
   const pg = new PGlite();
-  await pg.exec(MIGRACION);
+  await pg.exec(MIGRACION_1);
+  await pg.exec(MIGRACION_2);
   return { pg, rpc: rpcSql((sql, params) => pg.query(sql, params) as Promise<{ rows: Record<string, unknown>[] }>) };
 }
 
@@ -70,13 +72,14 @@ export class GoogleDeMentira implements GoogleCalendar {
   async inicioEvento(_calendario: string, id: string) {
     return this.eventos.get(id)?.inicio.getTime() ?? null;
   }
-  async moverEvento(_calendario: string, id: string, inicio: Date, fin: Date) {
+  async moverEvento(_calendario: string, id: string, inicio: Date, fin: Date, _zona?: string, _avisar?: boolean, descripcion?: string) {
     this.llamadas.mover += 1;
     this.comprobar("todo");
     const e = this.eventos.get(id);
     if (!e) throw new ErrorGoogle("No existe", 404);
     e.inicio = inicio;
     e.fin = fin;
+    if (descripcion !== undefined) e.descripcion = descripcion;
   }
 }
 

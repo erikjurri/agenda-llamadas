@@ -29,7 +29,9 @@ if (existsSync(".env")) {
 
 mkdirSync(".local", { recursive: true });
 const pg = new PGlite(".local/datos");
-await pg.exec(readFileSync(new URL("../supabase/migrations/20261204000000_agenda.sql", import.meta.url), "utf8"));
+for (const migracion of ["20261204000000_agenda.sql", "20261206000000_arreglos_revision.sql"]) {
+  await pg.exec(readFileSync(new URL(`../supabase/migrations/${migracion}`, import.meta.url), "utf8"));
+}
 const rpc = rpcSql((sql, params) => pg.query(sql, params) as Promise<{ rows: Record<string, unknown>[] }>);
 
 const transporte = transporteDeEntorno(process.env);

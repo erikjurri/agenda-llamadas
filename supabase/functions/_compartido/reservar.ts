@@ -24,7 +24,7 @@ import {
   type Tramo,
 } from "./disponibilidad.ts";
 import { calendariosQueMiran, type EntradaLista, type GoogleCalendar, puedeCrearEventos } from "./google.ts";
-import { DIA, HORA, MINUTO, zonaValida } from "./tiempo.ts";
+import { DIA, HORA, MAX_DIAS_VISTA, MINUTO, zonaValida } from "./tiempo.ts";
 import { type Ajustes, type Closer, type CloserConHorario, type DatosAgenda, type Evento, eventoPublico, type EventoPublico, type Reserva } from "./tipos.ts";
 import { correoValido, LIMITES, limpiarTexto, lineasRespuestas, numeroValido, prefijoValido, telefonoCompleto, validarRespuestas, claveSecreta } from "./validar.ts";
 
@@ -59,7 +59,14 @@ const yaNoEsta = (e: unknown): boolean => {
 };
 
 /** El horario de una persona, como lo pide el cálculo de las horas. */
-export const horarioDe = (c: CloserConHorario): Horario => ({ closer_id: c.id, zona: c.zona, semana: c.semana, fechas: c.fechas, tope_dia: c.tope_dia });
+/** El horario de una persona. Si su zona guardada no existe, usa la del evento: una zona mala no tumba las horas de todos. */
+export const horarioDe = (c: CloserConHorario, zonaEvento?: string): Horario => ({
+  closer_id: c.id,
+  zona: zonaValida(c.zona) || !zonaEvento ? c.zona : zonaEvento,
+  semana: c.semana,
+  fechas: c.fechas,
+  tope_dia: c.tope_dia,
+});
 
 // ───────────────────────── Lo ocupado de Google ─────────────────────────
 
@@ -161,16 +168,16 @@ export async function horasLibres(deps: Deps, slug: string, opciones: { sinCache
   if (!d.evento.activo) return { ok: false, motivo: "cerrado", evento: eventoPublico(d.evento) };
   const ahora = deps.ahora();
   const desde = new Date(ahora.getTime() - HORA);
-  const hasta = new Date(ahora.getTime() + (Math.min(365, d.evento.dias_vista) + 1) * DIA);
+  const hasta = new Date(ahora.getTime() + (Math.min(MAX_DIAS_VISTA, d.evento.dias_vista) + 1) * DIA);
   const m = await mirarOcupado(deps.google, d.equipo, d.calendarios_equipo, desde, hasta, {
     cache: opciones.sinCache ? undefined : deps.cache,
     claveOcupado: `${d.evento.id}:${d.evento.dias_vista}`,
   });
   if (m.fallo) deps.log("[agenda] Google no contesta: las horas salen solo por horario", m.fallo);
   for (const [persona, motivo] of m.sinLeer) deps.log("[agenda] calendario sin leer: esa persona no recibe reservas", { persona, motivo });
-  const equipo = d.equipo.filter((c) => !m.sinLeer.has(c.id)).map(horarioDe);
+  const equipo = d.equipo.filter((c) => !m.sinLeer.has(c.id)).map((c) => horarioDe(c, d.evento.zona));
   const libres = libresPorHora(d.evento, ahora, equipo, m.ocupado, d.reservas);
-  return { ok: true, evento: eventoPublico(d.evento), dias: porDias(libres, d.evento.zona) };
+  return { ok: true, evento: eventoPublico(d.evento), dias: porDias(libres, zonaValida(d.evento.zona) ? d.evento.zona : "Europe/Madrid") };
 }
 
 // ───────────────────────── Reservar ─────────────────────────
@@ -205,10 +212,10 @@ export type Confirmada = {
 
 export type ResultadoReserva =
   | Confirmada
-  | { ok: false; motivo: "no_existe" | "cerrado" | "ocupada" | "datos" | "no_se_puede_cambiar" | "error"; errores?: Record<string, string>; detalle?: string };
+  | { ok: false; motivo: "no_existe" | "cerrado" | "ocupada" | "datos" | "no_se_puede_cambiar" | "demasiadas" | "otra_reserva" | "error"; errores?: Record<string, string>; detalle?: string };
 
 /** Comprueba lo que escribió la persona. Devuelve la fila limpia o los errores por campo. */
-export function comprobarDatos(evento: Evento, e: EntradaReserva): { ok: true; nombre: string; email: string; telefono: string | null; respuestas: Record<string, string | string[]> } | { ok: false; errores: Record<string, string> } {
+export function comprobarDatos(evento: Evento, e: EntradaReserva, cambio?: { telefono: string | null }): { ok: true; nombre: string; email: string; telefono: string | null; respuestas: Record<string, string | string[]> } | { ok: false; errores: Record<string, string> } {
   const errores: Record<string, string> = {};
   const nombre = limpiarTexto(e.nombre ?? "", LIMITES.nombre);
   if (nombre.length < 2) errores.nombre = "Escribe tu nombre.";
@@ -222,7 +229,13 @@ export function comprobarDatos(evento: Evento, e: EntradaReserva): { ok: true; n
     else if (!numeroValido(numero)) errores.telefono = "Revisa el número: de 6 a 15 cifras, sin el prefijo.";
     else telefono = telefonoCompleto(prefijo, numero);
   }
-  const r = validarRespuestas(evento.preguntas, e.respuestas);
+  // Cambiar de hora no pide nada nuevo: si el teléfono pasó a ser obligatorio después de reservar, o el que había ya no
+  // se lee bien, se queda el que tenía.
+  if (cambio && errores.telefono) {
+    delete errores.telefono;
+    telefono = cambio.telefono;
+  }
+  const r = validarRespuestas(evento.preguntas, e.respuestas, { cambio: !!cambio });
   for (const [id, error] of Object.entries(r.errores)) errores[`pregunta:${id}`] = error;
   if (Object.keys(errores).length) return { ok: false, errores };
   return { ok: true, nombre, email, telefono, respuestas: r.respuestas };
@@ -284,7 +297,12 @@ export async function programarCorreos(deps: Deps, suceso: Suceso, r: Reserva, c
  * hora: la de antes se cancela en la misma operación que se guarda la nueva, y si la nueva no se puede guardar, la de
  * antes se queda como estaba.
  */
-export async function reservar(deps: Deps, entrada: EntradaReserva, cambiar?: ReservaConContexto | null): Promise<ResultadoReserva> {
+export async function reservar(
+  deps: Deps,
+  entrada: EntradaReserva,
+  cambiar?: ReservaConContexto | null,
+  opciones: { alValidar?: (email: string) => Promise<boolean> } = {},
+): Promise<ResultadoReserva> {
   const d = await deps.base.datos(entrada.slug);
   if (!d) return { ok: false, motivo: "no_existe" };
   if (!d.evento.activo) return { ok: false, motivo: "cerrado" };
@@ -296,8 +314,10 @@ export async function reservar(deps: Deps, entrada: EntradaReserva, cambiar?: Re
     if (ya) return confirmada(ya);
   }
 
-  const limpio = comprobarDatos(d.evento, entrada);
+  const limpio = comprobarDatos(d.evento, entrada, cambiar ? { telefono: cambiar.reserva.telefono } : undefined);
   if (!limpio.ok) return { ok: false, motivo: "datos", errores: limpio.errores };
+  // El tope por correo cuenta solo las reservas que llegan bien escritas (y no las que el mismo envío ya hizo).
+  if (!cambiar && opciones.alValidar && !(await opciones.alValidar(limpio.email))) return { ok: false, motivo: "demasiadas" };
 
   const inicio = new Date(entrada.inicio);
   if (Number.isNaN(inicio.getTime())) return { ok: false, motivo: "ocupada" };
@@ -312,7 +332,7 @@ export async function reservar(deps: Deps, entrada: EntradaReserva, cambiar?: Re
   const reservas: ReservaViva[] = antes ? d.reservas.filter((r) => r.id !== antes.id) : d.reservas;
 
   // 1. Sin Google: quién puede a esa hora.
-  const horarios = d.equipo.map(horarioDe);
+  const horarios = d.equipo.map((c) => horarioDe(c, d.evento.zona));
   const posibles = new Set(libresPorHora(d.evento, ahora, horarios, new Map(), reservas).get(clave) ?? []);
   if (posibles.size === 0) return { ok: false, motivo: "ocupada" };
 
@@ -388,7 +408,8 @@ export async function reservar(deps: Deps, entrada: EntradaReserva, cambiar?: Re
       // Mismo calendario que la llamada de antes: se mueve su evento (la misma invitación y la misma sala).
       if (antes?.google_evento_id && antes.google_calendario === calendario && antes.closer_id === elegido.id) {
         try {
-          await google.moverEvento(calendario, antes.google_evento_id, inicio, fin, d.evento.zona, d.evento.invitar_google);
+          // La descripción se rehace con la hora nueva: si no, el evento sigue diciendo «Tu llamada» a la hora de antes.
+          await google.moverEvento(calendario, antes.google_evento_id, inicio, fin, d.evento.zona, d.evento.invitar_google, descripcionEvento(filaParaGoogle, d.evento, gestion));
           ev = { id: antes.google_evento_id, meet_url: antes.meet_url };
         } catch (e) {
           deps.log("[agenda] no se pudo mover el evento de antes: se crea otro", { reserva: id, e: motivoDe(e) });
@@ -439,6 +460,8 @@ export async function reservar(deps: Deps, entrada: EntradaReserva, cambiar?: Re
 
   const hecha = await deps.base.leer({ id });
   if (!hecha) return { ok: false, motivo: "error", detalle: "La reserva no se encuentra después de guardarla" };
+  // Otra reserva del mismo correo, más nueva, la ha cancelado mientras esta se hacía: la más reciente es la que vale.
+  if (hecha.reserva.estado === "cancelada") return { ok: false, motivo: "otra_reserva" };
 
   // 5. Los correos. Al cambiar de hora, la persona de antes (si era otra) recibe el aviso de que esa llamada ya no es suya.
   await programarCorreos(deps, antes ? "cambiada" : "reservada", hecha.reserva, hecha.closer);
@@ -574,9 +597,22 @@ export async function ponerAlDiaEvento(deps: Deps, c: ReservaConContexto): Promi
     await actualizar({ google_evento_id: null, google_calendario: null });
     return { hecho: "borrado" };
   }
-  if (Date.parse(r.inicio) <= deps.ahora().getTime()) return { hecho: "nada" };
+  if (Date.parse(r.inicio) <= deps.ahora().getTime()) {
+    // Una llamada que ya pasó no se toca en Google, pero tampoco se queda en «asignando» para siempre.
+    if (r.asignacion === "asignando") await actualizar({ asignacion: c.closer ? "asignada" : "sin_closer", asignacion_error: c.closer ? null : "Sin persona del equipo" });
+    return { hecho: "nada" };
+  }
   const closer = c.closer;
   if (!closer) {
+    // Sin persona, el evento de la de antes ya no tiene sitio: se borra de su calendario.
+    if (r.google_evento_id) {
+      try {
+        await borrarDeAntes();
+        await actualizar({ google_evento_id: null, google_calendario: null, meet_url: null });
+      } catch (e) {
+        deps.log("[agenda] no se pudo borrar el evento de la persona quitada", { reserva: r.id, e: motivoDe(e) });
+      }
+    }
     if (r.asignacion !== "sin_closer") await actualizar({ asignacion: "sin_closer", asignacion_error: "Sin persona del equipo" });
     return { hecho: "sin_calendario", error: "Sin persona del equipo" };
   }
@@ -596,7 +632,7 @@ export async function ponerAlDiaEvento(deps: Deps, c: ReservaConContexto): Promi
         return { hecho: "nada" };
       }
       if (enGoogle !== null) {
-        await google.moverEvento(closer.calendario, r.google_evento_id, inicio, fin, c.evento.zona, c.evento.invitar_google);
+        await google.moverEvento(closer.calendario, r.google_evento_id, inicio, fin, c.evento.zona, c.evento.invitar_google, descripcionEvento(r, c.evento, enlaceGestion(enlacesDe(deps, c.ajustes), r.gestion_token)));
         await actualizar({ asignacion: "asignada", asignacion_error: null });
         return { hecho: "movido" };
       }

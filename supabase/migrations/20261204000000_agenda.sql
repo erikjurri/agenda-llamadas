@@ -915,9 +915,17 @@ declare
                           and exists (select 1 from pg_roles where rolname = 'authenticated')
                           and exists (select 1 from pg_roles where rolname = 'service_role');
 begin
-  -- Las funciones agenda_* no las puede llamar nadie desde fuera; solo la clave de servicio.
+  -- Las funciones de esta migración no las puede llamar nadie desde fuera; solo la clave de servicio. Se nombran una a una:
+  -- una función `agenda_*` que ya tuviera el proyecto, de otra cosa, no se toca.
   for f in select p.oid::regprocedure as firma from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-           where n.nspname = 'public' and p.proname like 'agenda\_%' loop
+           where n.nspname = 'public' and p.proname = any (array[
+             'agenda_tocar', 'agenda_sin_solape', 'agenda_pulso_latir', 'agenda_evento_json', 'agenda_closer_json',
+             'agenda_ajustes_json', 'agenda_horario_json', 'agenda_reserva_contexto', 'agenda_closer', 'agenda_datos',
+             'agenda_reserva_insertar', 'agenda_reserva_actualizar', 'agenda_reserva_leer', 'agenda_liberar_otras',
+             'agenda_contador', 'agenda_correos_encolar', 'agenda_correos_tomar', 'agenda_correos_resultado', 'agenda_limpiar',
+             'agenda_rol', 'agenda_panel', 'agenda_evento_guardar', 'agenda_evento_borrar', 'agenda_evento_duplicar',
+             'agenda_horario_guardar', 'agenda_closer_guardar', 'agenda_mis_horas_guardar', 'agenda_closer_borrar',
+             'agenda_equipo_guardar', 'agenda_ajustes_guardar', 'agenda_panel_reservas', 'agenda_olvidar']) loop
     execute format('revoke all on function %s from public', f.firma);
     if hay_supabase then
       execute format('revoke all on function %s from anon, authenticated', f.firma);

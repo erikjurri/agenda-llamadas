@@ -47,8 +47,8 @@ export interface GoogleCalendar {
   borrarEvento(calendario: string, id: string, avisar?: boolean): Promise<void>;
   /** La hora de inicio de un evento (ms), o null si ya no está o está cancelado. */
   inicioEvento(calendario: string, id: string): Promise<number | null>;
-  /** Cambia de hora un evento; Google avisa a los invitados. */
-  moverEvento(calendario: string, id: string, inicio: Date, fin: Date, zona: string, avisar?: boolean): Promise<void>;
+  /** Cambia de hora un evento (y, si se da, su descripción: lleva los enlaces de gestión); Google avisa a los invitados. */
+  moverEvento(calendario: string, id: string, inicio: Date, fin: Date, zona: string, avisar?: boolean, descripcion?: string): Promise<void>;
 }
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -299,10 +299,11 @@ export function googleCalendar(
       }
     },
 
-    async moverEvento(calendario, id, inicio, fin, zona, avisar = true) {
+    async moverEvento(calendario, id, inicio, fin, zona, avisar = true, descripcion) {
       await llamar<unknown>("PATCH", `/calendars/${enc(calendario)}/events/${enc(id)}?sendUpdates=${avisar ? "all" : "none"}`, {
         start: { dateTime: inicio.toISOString(), timeZone: zona },
         end: { dateTime: fin.toISOString(), timeZone: zona },
+        ...(descripcion !== undefined ? { description: descripcion } : {}),
       });
     },
   };
