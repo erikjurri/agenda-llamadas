@@ -4,9 +4,9 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { enlacesCalendario } from "../../supabase/functions/_compartido/calendario.ts";
 import { lugarDeZona, PAISES, paisDeZona } from "../../supabase/functions/_compartido/paises.ts";
-import { fechaEn, fechaLocal, horaEn, zonaValida } from "../../supabase/functions/_compartido/tiempo.ts";
+import { fechaEn, fechaLocal, horaEn, horaLocal, zonaValida } from "../../supabase/functions/_compartido/tiempo.ts";
 import type { EventoPublico, Pregunta } from "../../supabase/functions/_compartido/tipos.ts";
-import { correoValido, LIMITES, numeroValido, prefijoValido, validarRespuestas } from "../../supabase/functions/_compartido/validar.ts";
+import { correoValido, LIMITES, numeroValido, partirTelefono, prefijoValido, validarRespuestas } from "../../supabase/functions/_compartido/validar.ts";
 import type { AgendaApi, Confirmacion, Horas } from "./api.ts";
 import { type FuentePulso, usarPulso } from "./pulso.ts";
 import { TEXTOS, type Textos } from "./textos.ts";
@@ -32,8 +32,18 @@ export type PropsReserva = {
   textos?: Partial<Textos> | undefined;
   /** Un texto legal debajo del botón de confirmar (por ejemplo, el enlace a tu política de privacidad). */
   avisoLegal?: ReactNode | undefined;
-  /** El nombre y el correo ya escritos, si tu web los tiene (por ejemplo, de un test o un formulario anterior). */
-  datosIniciales?: { nombre?: string | undefined; email?: string | undefined } | undefined;
+  /** Lo que la persona ya ha escrito en tu web. No se le vuelve a preguntar: sale en un resumen con «Cambiar». */
+  datosIniciales?: DatosIniciales | undefined;
+};
+
+export type DatosIniciales = {
+  nombre?: string | undefined;
+  email?: string | undefined;
+  /** «+34». Sin él, la página enseña el teléfono para que elija el país. */
+  prefijo?: string | undefined;
+  numero?: string | undefined;
+  /** Las respuestas, por el identificador de cada pregunta. */
+  respuestas?: Record<string, string | string[]> | undefined;
 };
 
 type Paso = "elegir" | "datos" | "confirmada";
@@ -47,6 +57,8 @@ const zonaDelNavegador = (): string | null => {
   }
 };
 
+/** El servidor no llegó a contestar: no se sabe si la reserva se hizo. */
+const sinRespuesta = (motivo: string) => motivo === "tiempo" || motivo === "red";
 const nuevaClave = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 function origenDeLaDireccion(): Record<string, string> {
@@ -66,7 +78,8 @@ function origenDeLaDireccion(): Record<string, string> {
 function franjaDe(iso: string, zona: string): "madrugada" | "manana" | "tarde" | "noche" {
   const h = Number(horaEn(iso, zona).slice(0, 2));
   if (h < 6) return "madrugada";
-  if (h < 12) return "manana";
+  // En España las 12:00 son «las doce de la mañana»: la tarde empieza a la una.
+  if (h < 13) return "manana";
   if (h < 20) return "tarde";
   return "noche";
 }
@@ -75,6 +88,13 @@ const NOMBRES_MES = Array.from({ length: 12 }, (_, i) => new Intl.DateTimeFormat
 const INICIALES = ["L", "M", "X", "J", "V", "S", "D"];
 const NOMBRES_DIA = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
 
+/** «+34 600 11 22 33» escrito entero en el campo del número: se separa el prefijo. */
+function conSuPrefijo<T extends { prefijo: string; numero: string }>(d: T): T {
+  if (!/^\s*(\+|00)/.test(d.numero)) return d;
+  const t = partirTelefono(d.numero);
+  return t?.prefijo ? { ...d, prefijo: t.prefijo, numero: t.numero } : d;
+}
+
 /** Las zonas del selector: la de quien visita, la del evento y las de los países de la lista, sin repetir. */
 function zonasDelSelector(actual: string, evento: string): { zona: string; nombre: string }[] {
   const vistas = new Set<string>();
@@ -82,7 +102,7 @@ function zonasDelSelector(actual: string, evento: string): { zona: string; nombr
   for (const z of [actual, evento, ...PAISES.map((p) => p.zona)]) {
     if (!z || vistas.has(z)) continue;
     vistas.add(z);
-    salida.push({ zona: z, nombre: `${lugarDeZona(z)} · ${horaEn(new Date(), z)} ahora` });
+    salida.push({ zona: z, nombre: `${lugarDeZona(z)} (${horaLocal(new Date(), z)})` });
   }
   return salida;
 }
@@ -90,7 +110,8 @@ function zonasDelSelector(actual: string, evento: string): { zona: string; nombr
 export function ReservaLlamada(p: PropsReserva) {
   const t = { ...TEXTOS, ...p.textos };
   const [horas, setHoras] = useState<Horas | null>(null);
-  const [fallo, setFallo] = useState(false);
+  // «red»: no se ha podido hablar con el servidor. «calendario»: contesta, pero Google no le deja leer las horas.
+  const [fallo, setFallo] = useState<"red" | "calendario" | null>(null);
   const [zona, setZona] = useState<string>(() => p.cambiar?.zona ?? zonaDelNavegador() ?? "Europe/Madrid");
   const [dia, setDia] = useState<string | null>(null);
   const [mes, setMes] = useState<{ anio: number; mes: number } | null>(null);
@@ -100,9 +121,13 @@ export function ReservaLlamada(p: PropsReserva) {
   const [enviando, setEnviando] = useState(false);
   const [confirmada, setConfirmada] = useState<Confirmacion | null>(null);
   const [errores, setErrores] = useState<Record<string, string>>({});
-  const [datos, setDatos] = useState({ nombre: p.datosIniciales?.nombre ?? "", email: p.datosIniciales?.email ?? "", prefijo: paisDeZona(zona)?.prefijo ?? "+34", numero: "", trampa: "" });
+  const [datos, setDatos] = useState({ nombre: "", email: "", prefijo: paisDeZona(zona)?.prefijo ?? "+34", numero: "", trampa: "" });
   const [respuestas, setRespuestas] = useState<Record<string, string | string[]>>({});
   const [otros, setOtros] = useState<Record<string, string>>({});
+  // Los campos que ya llegaron rellenos desde la web: no se enseñan, salvo que la persona pulse «Cambiar».
+  const [sabidos, setSabidos] = useState<ReadonlySet<string>>(new Set());
+  const aplicados = useRef<PropsReserva["datosIniciales"] | null>(null);
+  const formulario = useRef<HTMLFormElement>(null);
   const clave = useRef(nuevaClave());
   const raiz = useRef<HTMLDivElement>(null);
   const titulo = useRef<HTMLHeadingElement>(null);
@@ -110,21 +135,24 @@ export function ReservaLlamada(p: PropsReserva) {
   horaElegida.current = hora;
   // Mientras se confirma, la propia reserva lanza un aviso en directo: no es que otra persona se haya llevado la hora.
   const confirmando = useRef(false);
+  // La hora de un envío que se quedó sin respuesta. Puede estar ya reservada por esta misma persona, así que si deja de salir
+  // libre no se dice que otra se la ha llevado: lo aclara el reintento, que va con la misma clave de envío.
+  const pendiente = useRef<string | null>(null);
   const pasoActual = useRef<Paso>(paso);
   pasoActual.current = paso;
 
   const cargar = useCallback(async () => {
     const h = await p.api.horas(p.evento);
     if (!h.ok && h.motivo !== "no_existe" && h.motivo !== "cerrado") {
-      setFallo(true);
+      setFallo(h.motivo === "sin_calendario" ? "calendario" : "red");
       return;
     }
-    setFallo(false);
+    setFallo(null);
     setHoras(h);
     // La hora elegida ya no está: otra persona la acaba de reservar. No se mira mientras la propia reserva se confirma
     // (su hora desaparece por ella misma) ni cuando ya está confirmada.
     const elegida = horaElegida.current;
-    if (confirmando.current || pasoActual.current === "confirmada") return;
+    if (confirmando.current || pasoActual.current === "confirmada" || (elegida && elegida === pendiente.current)) return;
     if (h.ok && elegida && !h.dias.some((d) => d.huecos.includes(elegida))) {
       setHora(null);
       setAviso(t.horaYaNo);
@@ -139,6 +167,51 @@ export function ReservaLlamada(p: PropsReserva) {
 
   const evento: EventoPublico | null = horas?.ok ? horas.evento : (horas?.evento ?? null);
   const acento = evento?.color ?? undefined;
+
+  // Lo que ya se sabe de la persona se pone una sola vez, cuando han llegado sus datos y las preguntas del evento. Solo
+  // rellena lo vacío: si ya había escrito algo, manda lo suyo.
+  useEffect(() => {
+    const i = p.datosIniciales;
+    if (!i || !evento || aplicados.current === i) return;
+    aplicados.current = i;
+    const llenos = new Set<string>();
+    const nuevos = { ...datos };
+    if (!datos.nombre && i.nombre && i.nombre.trim().length >= 2) {
+      nuevos.nombre = i.nombre;
+      llenos.add("nombre");
+    }
+    if (!datos.email && i.email && correoValido(i.email)) {
+      nuevos.email = i.email;
+      llenos.add("email");
+    }
+    if (!datos.numero && i.numero && numeroValido(i.numero)) {
+      nuevos.numero = i.numero;
+      if (i.prefijo && prefijoValido(i.prefijo)) {
+        nuevos.prefijo = i.prefijo;
+        llenos.add("telefono");
+      }
+    }
+    const buenas = validarRespuestas(evento.preguntas, i.respuestas ?? {}).respuestas;
+    const puestas = { ...respuestas };
+    const escritas = { ...otros };
+    for (const q of evento.preguntas) {
+      const v = buenas[q.id];
+      if (v === undefined || respuestas[q.id] !== undefined) continue;
+      // «Otro: …» es la opción «Otro» con su texto aparte.
+      const opcion = (x: string) => {
+        if (q.tipo === "corta" || q.tipo === "larga" || q.opciones.includes(x) || !x.startsWith("Otro: ")) return x;
+        escritas[q.id] = x.slice(6);
+        return "__otro";
+      };
+      puestas[q.id] = Array.isArray(v) ? v.map(opcion) : opcion(v);
+      llenos.add(`pregunta:${q.id}`);
+    }
+    setDatos(nuevos);
+    setRespuestas(puestas);
+    setOtros(escritas);
+    // Si ya está en el formulario, se le rellena, pero no se le quitan los campos de delante.
+    if (pasoActual.current !== "datos") setSabidos(llenos);
+  }, [p.datosIniciales, evento, datos, respuestas, otros]);
 
   // Las horas agrupadas por día en la zona de quien reserva (sin la hora actual si es un cambio).
   const porDia = useMemo(() => {
@@ -172,23 +245,75 @@ export function ReservaLlamada(p: PropsReserva) {
     return () => ro.disconnect();
   }, [p.incrustada]);
 
+  // Lleva la vista a una parte de la página si no se ve entera: en el móvil, las horas quedan por debajo del calendario.
+  // Incrustada, el desplazamiento es el de la página que la incrusta, así que se le pide a ella.
+  const incrustada = p.incrustada;
+  const llevarA = useCallback(
+    (selector: string) => {
+      requestAnimationFrame(() => {
+        const parte = raiz.current?.querySelector(selector);
+        if (!parte) return;
+        // Con las horas al lado del calendario (pantalla ancha) ya se ven: no se mueve nada.
+        const mesVisto = raiz.current?.querySelector(".ag-mes");
+        if (selector === ".ag-horas" && mesVisto && parte.getBoundingClientRect().top < mesVisto.getBoundingClientRect().bottom) return;
+        const suave = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        parte.scrollIntoView?.({ block: "nearest", behavior: suave ? "smooth" : "auto" });
+        if (!incrustada) return;
+        // Un momento después, cuando la página ya le ha dado al marco su altura nueva.
+        setTimeout(() => {
+          const r = parte.getBoundingClientRect();
+          window.parent?.postMessage({ tipo: "agenda-ver", arriba: r.top, abajo: r.bottom }, "*");
+        }, 80);
+      });
+    },
+    [incrustada],
+  );
+
   useEffect(() => {
-    titulo.current?.focus();
-  }, [paso]);
+    if (!titulo.current) return;
+    titulo.current.focus();
+    if (incrustada) llevarA(".ag-titulo");
+  }, [paso, incrustada, llevarA]);
+
+  // Con algún campo mal, se va directa al primero.
+  useEffect(() => {
+    if (Object.keys(errores).length) formulario.current?.querySelector<HTMLElement>('[aria-invalid="true"], .ag-opciones.ag-con-error input')?.focus();
+  }, [errores]);
 
   const elegirHora = (h: string) => {
+    // Otra hora es otro envío. Si el de antes se quedó sin respuesta, esa hora conserva su clave.
+    if (h !== pendiente.current) {
+      clave.current = nuevaClave();
+      pendiente.current = null;
+    }
     setHora(h);
     setAviso(null);
+    llevarA(".ag-seguir");
   };
 
-  async function confirmarCambio() {
-    if (!hora || !p.cambiar) return;
+  /**
+   * Manda la reserva y, si el servidor no contesta, lo intenta otra vez sin que la persona haga nada. Pasa en el móvil al
+   * cambiar de aplicación mientras se confirma. Las dos veces va la misma clave de envío: si la primera ya se guardó, el
+   * servidor devuelve esa reserva y no hace otra.
+   */
+  async function mandar(hacer: () => ReturnType<AgendaApi["reservar"]>) {
     confirmando.current = true;
+    setAviso(null);
     setEnviando(true);
-    const r = await p.api.cambiar(p.cambiar.token, hora, zona, clave.current);
+    let r = await hacer();
+    if (!r.ok && sinRespuesta(r.motivo)) {
+      if (r.motivo === "red") await new Promise((listo) => setTimeout(listo, 1500));
+      r = await hacer();
+    }
     confirmando.current = false;
     setEnviando(false);
     alTerminar(r);
+  }
+
+  async function confirmarCambio() {
+    if (!hora || !p.cambiar || enviando) return;
+    const { token } = p.cambiar;
+    await mandar(() => p.api.cambiar(token, hora, zona, clave.current));
   }
 
   function alTerminar(r: Awaited<ReturnType<AgendaApi["reservar"]>>) {
@@ -206,23 +331,27 @@ export function ReservaLlamada(p: PropsReserva) {
       }
       return;
     }
-    // Si el servidor no contestó, la reserva pudo hacerse: se reintenta con la misma clave de envío y el servidor
-    // devuelve la que ya hizo en vez de duplicarla. En cualquier otro fallo se estrena una clave.
-    const sinRespuesta = r.motivo === "tiempo" || r.motivo === "red";
-    if (!sinRespuesta) clave.current = nuevaClave();
+    // Si el servidor no contestó, o falló a medias, la reserva pudo hacerse: al volver a pulsar va la misma clave de envío y el
+    // servidor devuelve la que ya hizo en vez de duplicarla. En cualquier otro caso se estrena una clave.
+    const enDuda = sinRespuesta(r.motivo) || r.motivo === "error";
+    pendiente.current = enDuda ? hora : null;
+    if (!enDuda) clave.current = nuevaClave();
     if (r.motivo === "ocupada") {
       setHora(null);
       setPaso("elegir");
       setAviso(t.horaOcupada);
       void cargar();
     } else if (r.motivo === "datos" && r.errores) {
+      setSabidos(new Set());
       setErrores(r.errores);
       setAviso(t.revisaDatos);
     } else if (r.motivo === "otra_reserva") {
       setAviso(t.otraReserva);
     } else if (r.motivo === "demasiadas") {
       setAviso(r.por === "correo" ? t.demasiadasCorreo : t.demasiadas);
-    } else setAviso(sinRespuesta ? t.sinRespuesta : t.errorReservar);
+    } else if (r.motivo === "sin_calendario") {
+      setAviso(t.sinCalendarioAlReservar);
+    } else setAviso(sinRespuesta(r.motivo) ? t.sinRespuesta : t.errorReservar);
   }
 
   async function enviar(e: FormEvent) {
@@ -230,38 +359,36 @@ export function ReservaLlamada(p: PropsReserva) {
     if (!hora || !evento || enviando) return;
     // Las mismas reglas que el servidor: así los errores salen antes de enviar.
     const err: Record<string, string> = {};
+    const tel = conSuPrefijo(datos);
+    if (tel !== datos) setDatos(tel);
     if (datos.nombre.trim().length < 2) err["nombre"] = "Escribe tu nombre.";
     if (!correoValido(datos.email)) err["email"] = "Revisa el correo: ahí te llega la confirmación.";
-    const conTelefono = evento.telefono === "obligatorio" || (evento.telefono === "opcional" && datos.numero.trim());
+    const conTelefono = evento.telefono === "obligatorio" || (evento.telefono === "opcional" && tel.numero.trim());
     if (conTelefono) {
-      if (!prefijoValido(datos.prefijo)) err["telefono"] = "Elige el prefijo de tu país.";
-      else if (!numeroValido(datos.numero)) err["telefono"] = "Revisa el número: de 6 a 15 cifras, sin el prefijo.";
+      if (!prefijoValido(tel.prefijo)) err["telefono"] = "Elige el prefijo de tu país.";
+      else if (!numeroValido(tel.numero)) err["telefono"] = "Revisa el número: de 6 a 15 cifras, sin el prefijo.";
     }
     const final = respuestasFinales(evento.preguntas, respuestas, otros);
     for (const [id, m] of Object.entries(validarRespuestas(evento.preguntas, final).errores)) err[`pregunta:${id}`] = m;
     setErrores(err);
     if (Object.keys(err).length) {
+      if (Object.keys(err).some((k) => sabidos.has(k))) setSabidos(new Set());
       setAviso(t.revisaDatos);
       return;
     }
-    setAviso(null);
-    confirmando.current = true;
-    setEnviando(true);
-    const r = await p.api.reservar({
+    const envio = {
       evento: p.evento,
       inicio: hora,
       nombre: datos.nombre,
       email: datos.email,
-      ...(conTelefono ? { prefijo: datos.prefijo, numero: datos.numero } : {}),
+      ...(conTelefono ? { prefijo: tel.prefijo, numero: tel.numero } : {}),
       zona,
       respuestas: final,
       clave_envio: clave.current,
       origen: p.origen ?? origenDeLaDireccion(),
       web_site: datos.trampa,
-    });
-    confirmando.current = false;
-    setEnviando(false);
-    alTerminar(r);
+    };
+    await mandar(() => p.api.reservar(envio));
   }
 
   const estilo = acento ? ({ "--ag-acento": acento } as React.CSSProperties) : undefined;
@@ -272,10 +399,11 @@ export function ReservaLlamada(p: PropsReserva) {
         <p className="ag-estado">{t.cargando}</p>
       </div>
     );
-  if (fallo)
+  // Si las horas ya están en pantalla, un fallo al refrescarlas no las quita: al confirmar se miran otra vez.
+  if (fallo && !horas?.ok)
     return (
       <div className="agenda" ref={raiz}>
-        <p className="ag-estado">{t.errorRed}</p>
+        <p className="ag-estado">{fallo === "calendario" ? t.sinCalendario : t.errorRed}</p>
         <button className="ag-boton ag-secundario" onClick={() => void cargar()}>
           {t.reintentar}
         </button>
@@ -308,7 +436,7 @@ export function ReservaLlamada(p: PropsReserva) {
             <p className="ag-elegida">
               <strong>{fechaEn(hora, zona)}</strong>
               <br />
-              {horaEn(hora, zona)} a {horaEn(new Date(Date.parse(hora) + ev.minutos * 60_000), zona)} · hora de {lugarDeZona(zona)}
+              {horaLocal(hora, zona)} a {horaLocal(new Date(Date.parse(hora) + ev.minutos * 60_000), zona)} · hora de {lugarDeZona(zona)}
             </p>
           )}
         </aside>
@@ -334,33 +462,22 @@ export function ReservaLlamada(p: PropsReserva) {
                 <p className="ag-estado">{t.sinHoras}</p>
               ) : (
                 <div className="ag-elegir">
-                  <div className="ag-calendario-y-zona">
-                    {mes && (
-                      <Mes
-                        mes={mes}
-                        setMes={setMes}
-                        libres={porDia}
-                        primero={diasLibres[0]!}
-                        ultimo={diasLibres[diasLibres.length - 1]!}
-                        dia={dia}
-                        elegir={(d) => {
-                          setDia(d);
-                          setHora(null);
-                        }}
-                        t={t}
-                      />
-                    )}
-                    <label className="ag-zona">
-                      <span>{t.zona}</span>
-                      <select value={zona} onChange={(e) => setZona(e.target.value)}>
-                        {zonasDelSelector(zona, ev.zona).map((z) => (
-                          <option key={z.zona} value={z.zona}>
-                            {z.nombre}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
+                  {mes && (
+                    <Mes
+                      mes={mes}
+                      setMes={setMes}
+                      libres={porDia}
+                      primero={diasLibres[0]!}
+                      ultimo={diasLibres[diasLibres.length - 1]!}
+                      dia={dia}
+                      elegir={(d) => {
+                        setDia(d);
+                        setHora(null);
+                        llevarA(".ag-horas");
+                      }}
+                      t={t}
+                    />
+                  )}
                   {dia && (
                     <Lista
                       dia={dia}
@@ -372,8 +489,10 @@ export function ReservaLlamada(p: PropsReserva) {
                         if (p.cambiar) void confirmarCambio();
                         else setPaso("datos");
                       }}
-                      textoSeguir={p.cambiar ? (enviando ? t.cambiando : t.cambiarA(hora ? horaEn(hora, zona) : "")) : t.siguiente}
+                      textoSeguir={p.cambiar ? (enviando ? t.cambiando : t.cambiarA(hora ? horaLocal(hora, zona) : "")) : t.siguiente}
                       ocupado={enviando}
+                      zonaEvento={ev.zona}
+                      cambiarZona={setZona}
                       t={t}
                     />
                   )}
@@ -383,16 +502,34 @@ export function ReservaLlamada(p: PropsReserva) {
           )}
 
           {paso === "datos" && hora && (
-            <form className="ag-form" onSubmit={enviar} noValidate>
+            <form className="ag-form" onSubmit={enviar} noValidate ref={formulario}>
               <button type="button" className="ag-volver" onClick={() => setPaso("elegir")}>
                 ← {t.volver}
               </button>
               <h2 className="ag-titulo" tabIndex={-1} ref={titulo}>
                 {t.tusDatos}
               </h2>
-              <Campo id="ag-nombre" etiqueta={t.nombre} error={errores["nombre"]}>
+              {sabidos.size > 0 && (
+                <div className="ag-resumen">
+                  <p>
+                    {[sabidos.has("nombre") && datos.nombre, sabidos.has("email") && datos.email, sabidos.has("telefono") && ev.telefono !== "no" && `${datos.prefijo} ${datos.numero}`]
+                      .filter(Boolean)
+                      .map((x) => (
+                        <span key={String(x)}>{x}</span>
+                      ))}
+                  </p>
+                  {sabidos.has("email") && <p className="ag-ayuda">{t.resumenAyuda}</p>}
+                  <button type="button" className="ag-enlace" onClick={() => setSabidos(new Set())}>
+                    {t.cambiarDatos}
+                  </button>
+                </div>
+              )}
+              {!sabidos.has("nombre") && (
+  <Campo id="ag-nombre" etiqueta={t.nombre} error={errores["nombre"]}>
                 <input id="ag-nombre" autoComplete="name" maxLength={LIMITES.nombre} value={datos.nombre} onChange={(e) => setDatos({ ...datos, nombre: e.target.value })} aria-invalid={!!errores["nombre"]} />
               </Campo>
+              )}
+              {!sabidos.has("email") && (
               <Campo id="ag-email" etiqueta={t.email} ayuda={t.emailAyuda} error={errores["email"]}>
                 <input
                   id="ag-email"
@@ -405,7 +542,8 @@ export function ReservaLlamada(p: PropsReserva) {
                   aria-invalid={!!errores["email"]}
                 />
               </Campo>
-              {ev.telefono !== "no" && (
+              )}
+              {ev.telefono !== "no" && !sabidos.has("telefono") && (
                 <Campo id="ag-numero" etiqueta={ev.telefono === "obligatorio" ? t.telefono : t.telefonoOpcional} error={errores["telefono"]}>
                   <div className="ag-telefono">
                     <select aria-label={t.prefijo} value={datos.prefijo} onChange={(e) => setDatos({ ...datos, prefijo: e.target.value })}>
@@ -428,7 +566,7 @@ export function ReservaLlamada(p: PropsReserva) {
                   </div>
                 </Campo>
               )}
-              {ev.preguntas.map((q) => (
+              {ev.preguntas.filter((q) => !sabidos.has(`pregunta:${q.id}`)).map((q) => (
                 <CampoPregunta
                   key={q.id}
                   p={q}
@@ -556,7 +694,7 @@ function Mes(p: {
   );
 }
 
-function Lista(p: { dia: string; huecos: string[]; zona: string; hora: string | null; elegir: (h: string) => void; seguir: () => void; textoSeguir: string; ocupado: boolean; t: Textos }) {
+function Lista(p: { dia: string; huecos: string[]; zona: string; hora: string | null; elegir: (h: string) => void; seguir: () => void; textoSeguir: string; ocupado: boolean; zonaEvento: string; cambiarZona: (z: string) => void; t: Textos }) {
   const grupos = new Map<ReturnType<typeof franjaDe>, string[]>();
   for (const h of p.huecos) {
     const f = franjaDe(h, p.zona);
@@ -566,6 +704,17 @@ function Lista(p: { dia: string; huecos: string[]; zona: string; hora: string | 
   return (
     <div className="ag-horas">
       <p className="ag-horas-dia">{fechaEn(fecha, "UTC")}</p>
+      {/* La zona sale del navegador de quien visita. Se lee debajo de la fecha y ahí mismo se cambia. */}
+      <label className="ag-zona">
+        <span>{p.t.zona}</span>
+        <select value={p.zona} onChange={(e) => p.cambiarZona(e.target.value)}>
+          {zonasDelSelector(p.zona, p.zonaEvento).map((z) => (
+            <option key={z.zona} value={z.zona}>
+              {z.nombre}
+            </option>
+          ))}
+        </select>
+      </label>
       {(["madrugada", "manana", "tarde", "noche"] as const)
         .filter((f) => grupos.has(f))
         .map((f) => (
@@ -578,7 +727,7 @@ function Lista(p: { dia: string; huecos: string[]; zona: string; hora: string | 
               {grupos.get(f)!.flatMap((h, i, lista) => {
                 const boton = (
                   <button key={h} type="button" className="ag-hora" aria-pressed={p.hora === h} onClick={() => p.elegir(h)}>
-                    {horaEn(h, p.zona)}
+                    {horaLocal(h, p.zona)}
                   </button>
                 );
                 // Las horas van de dos en dos. «Siguiente» ocupa la fila entera justo debajo de la pareja de la hora elegida,
@@ -684,7 +833,7 @@ function Confirmada(p: { c: Confirmacion; evento: EventoPublico; zona: string; t
           {p.cambio ? t.cambiada : t.confirmada}
         </h2>
         <p className="ag-cuando">
-          <strong>{fechaEn(r.inicio, zonaR)}</strong>, de {horaEn(r.inicio, zonaR)} a {horaEn(r.fin, zonaR)} (hora de {lugarDeZona(zonaR)})
+          <strong>{fechaEn(r.inicio, zonaR)}</strong>, de {horaLocal(r.inicio, zonaR)} a {horaLocal(r.fin, zonaR)} (hora de {lugarDeZona(zonaR)})
         </p>
         <p>
           {evento.nombre}

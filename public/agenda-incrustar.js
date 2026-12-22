@@ -33,8 +33,22 @@
     window.addEventListener("message", function (m) {
       if (m.source !== marco.contentWindow || !m.data || typeof m.data !== "object") return;
       if (m.data.tipo === "agenda-altura" && m.data.altura > 200) marco.style.height = Math.ceil(m.data.altura) + 4 + "px";
+      if (m.data.tipo === "agenda-ver") ver(marco, m.data);
       if (m.data.tipo === "agenda-reservada") window.dispatchEvent(new CustomEvent("agenda:reservada", { detail: m.data }));
     });
+  }
+  // Al elegir un día o una hora, la página baja lo justo para que se vea lo siguiente. Si ya se ve, no se mueve.
+  function ver(marco, parte) {
+    var margen = 16;
+    var arriba = marco.getBoundingClientRect().top + Number(parte.arriba);
+    var abajo = marco.getBoundingClientRect().top + Number(parte.abajo);
+    if (!isFinite(arriba) || !isFinite(abajo)) return;
+    var mover = 0;
+    if (arriba < margen) mover = arriba - margen;
+    else if (abajo > window.innerHeight - margen) mover = Math.min(abajo - window.innerHeight + margen, arriba - margen);
+    if (!mover) return;
+    var quieto = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollBy({ top: mover, behavior: quieto ? "auto" : "smooth" });
   }
   function todos() {
     Array.prototype.forEach.call(document.querySelectorAll("[data-agenda]"), montar);

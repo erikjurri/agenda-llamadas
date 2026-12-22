@@ -3,7 +3,8 @@
 //
 // El recorrido de una reserva:
 //   1. Sin Google: quién puede a esa hora por su horario, sus reservas y su máximo del día.
-//   2. Solo a esos se les mira Google en ese momento (sin lo guardado), con los márgenes del evento.
+//   2. Solo a esos se les mira Google en ese momento (sin lo guardado), con los márgenes del evento: lo ocupado y, si las
+//      horas salen del calendario, que su hueco siga abierto. En ese modo, si Google no contesta no se reserva.
 //   3. Se elige a una persona libre (al azar o la que menos llamadas tiene) y se guarda la reserva con ella. La base no
 //      deja dos llamadas de la misma persona que se pisen: si otra reserva se la acaba de quedar, se prueba con la siguiente.
 //   4. Se crea el evento en su Google Calendar, con Google Meet y la invitación. Si Google falla, la reserva se queda,
@@ -22,10 +23,12 @@ import {
   type ReservaViva,
   reservasPorPersona,
   type Tramo,
+  tramosDe,
 } from "./disponibilidad.ts";
-import { calendariosQueMiran, type EntradaLista, type GoogleCalendar, puedeCrearEventos } from "./google.ts";
+import { abreHueco, type AvisoHueco, avisosDeHuecos, type EventoHueco, unirTramos } from "./huecos.ts";
+import { calendariosQueMiran, type EntradaLista, type GoogleCalendar, type HuecosLeidos, puedeCrearEventos } from "./google.ts";
 import { DIA, HORA, MAX_DIAS_VISTA, MINUTO, zonaValida } from "./tiempo.ts";
-import { type Ajustes, type Closer, type CloserConHorario, type DatosAgenda, type Evento, eventoPublico, type EventoPublico, type Reserva } from "./tipos.ts";
+import { type Ajustes, type Closer, type CloserConHorario, type Evento, eventoPublico, type EventoPublico, type Reserva } from "./tipos.ts";
 import { correoValido, LIMITES, limpiarTexto, lineasRespuestas, numeroValido, prefijoValido, telefonoCompleto, validarRespuestas, claveSecreta } from "./validar.ts";
 
 export type Deps = {
@@ -58,24 +61,35 @@ const yaNoEsta = (e: unknown): boolean => {
   return estado === 404 || estado === 410;
 };
 
-/** El horario de una persona, como lo pide el cálculo de las horas. */
-/** El horario de una persona. Si su zona guardada no existe, usa la del evento: una zona mala no tumba las horas de todos. */
-export const horarioDe = (c: CloserConHorario, zonaEvento?: string): Horario => ({
+/**
+ * El horario de una persona, como lo pide el cálculo de las horas. Si su zona guardada no existe, usa la del evento: una zona
+ * mala no tumba las horas de todos. Con `abiertos`, sus horas salen de esos huecos de su calendario y no de la semana.
+ */
+export const horarioDe = (c: CloserConHorario, zonaEvento?: string, abiertos?: Tramo[]): Horario => ({
   closer_id: c.id,
   zona: zonaValida(c.zona) || !zonaEvento ? c.zona : zonaEvento,
   semana: c.semana,
   fechas: c.fechas,
   tope_dia: c.tope_dia,
+  ...(abiertos ? { abiertos } : {}),
 });
+
+/** El nombre del evento que abre hueco, o null si las horas salen del horario que se escribe en el panel. */
+export const nombreDeHueco = (a: Pick<Ajustes, "huecos_por" | "nombre_hueco">): string | null => (a.huecos_por === "calendario" ? a.nombre_hueco : null);
 
 // ───────────────────────── Lo ocupado de Google ─────────────────────────
 
 export type Ocupacion = {
   ocupado: Map<string, Tramo[]>;
+  /** Los eventos de cada persona que se llaman, o casi, como el hueco. Vacío si las horas salen del horario del panel. */
+  huecos: Map<string, EventoHueco[]>;
   /** Personas con un calendario que Google no deja leer, o que no deja crear eventos: no reciben reservas. */
   sinLeer: Map<string, string>;
   lista: EntradaLista[] | null;
-  /** Google no contesta: se reparte solo por horario y las reservas quedan «sin_closer». */
+  /**
+   * Google no contesta. Con el horario del panel se reparte solo por él y las reservas quedan «sin_closer»; si las horas
+   * salen del calendario, no se ofrece ni se confirma ninguna.
+   */
   fallo: string | null;
 };
 
@@ -83,6 +97,9 @@ export type Ocupacion = {
  * Lo ocupado de cada persona en Google entre dos momentos. Nunca lanza: los fallos vuelven en `fallo` y `sinLeer`. Las
  * personas sin calendario no se miran (la agenda solo cuenta su horario y sus reservas). Con `claveOcupado`, lo ocupado se
  * guarda 45 segundos (las horas de la página); sin ella, se pregunta en el momento (al reservar).
+ *
+ * Con `nombreHueco`, las horas salen del calendario de cada persona: se leen también sus huecos, quien no tiene calendario no
+ * recibe reservas y sin Google no hay horas.
  */
 export async function mirarOcupado(
   google: GoogleCalendar | null,
@@ -90,12 +107,18 @@ export async function mirarOcupado(
   calendariosEquipo: string[],
   desde: Date,
   hasta: Date,
-  opciones: { cache?: CacheAgenda | undefined; claveOcupado?: string | undefined } = {},
+  opciones: { cache?: CacheAgenda | undefined; claveOcupado?: string | undefined; nombreHueco?: string | null } = {},
 ): Promise<Ocupacion> {
-  const vacia: Ocupacion = { ocupado: new Map(), sinLeer: new Map(), lista: null, fallo: null };
+  const vacia: Ocupacion = { ocupado: new Map(), huecos: new Map(), sinLeer: new Map(), lista: null, fallo: null };
   const conCalendario = personas.filter((p): p is typeof p & { calendario: string } => !!p.calendario);
+  const { cache, claveOcupado, nombreHueco } = opciones;
+  if (nombreHueco) {
+    if (!google) return { ...vacia, fallo: "Google Calendar no está conectado" };
+    for (const p of personas) if (!p.calendario) vacia.sinLeer.set(p.id, "sin calendario de Google puesto en su ficha");
+  }
   if (!google || conCalendario.length === 0) return vacia;
-  const { cache, claveOcupado } = opciones;
+  // Los huecos se piden a la vez que lo ocupado, para no hacer esperar dos veces.
+  const enCamino = nombreHueco ? leerHuecos(google, conCalendario.map((p) => p.calendario), nombreHueco, desde, hasta, cache, claveOcupado) : null;
   let lista: EntradaLista[] | null = null;
   let falloLista: string | null = null;
   try {
@@ -113,13 +136,14 @@ export async function mirarOcupado(
   try {
     leido =
       cache && claveOcupado
-        ? await cache.pedir(`ocupado|${claveOcupado}|${ids.join(",")}`, VIDA_CACHE.ocupado, VIDA_CACHE.ocupadoViejo, () => google.ocupado(ids, desde, hasta))
+        ? await cache.pedir(`ocupado|${claveOcupado}|${ids.join(",")}`, VIDA_CACHE.ocupado, nombreHueco ? VIDA_CACHE.huecosViejos : VIDA_CACHE.ocupadoViejo, () => google.ocupado(ids, desde, hasta))
         : await google.ocupado(ids, desde, hasta);
   } catch (e) {
     return { ...vacia, lista, fallo: [falloLista, motivoDe(e)].filter(Boolean).join(" · ") };
   }
   const ocupado = new Map<string, Tramo[]>();
-  const sinLeer = new Map<string, string>();
+  const huecos = new Map<string, EventoHueco[]>();
+  const sinLeer = new Map<string, string>(vacia.sinLeer);
   for (const [persona, suyos] of porPersona) {
     const tramos: Tramo[] = [];
     for (const id of suyos) {
@@ -138,7 +162,60 @@ export async function mirarOcupado(
       sinLeer.set(p.id, `${p.calendario}: compartido solo para ver (${entrada.accessRole || "sin permiso"}); hace falta «Hacer cambios en eventos»`);
     }
   }
-  return { ocupado, sinLeer, lista, fallo: null };
+  if (enCamino) {
+    const leidos = await enCamino;
+    let pasajero: string | null = null;
+    for (const p of conCalendario) {
+      const r = leidos.get(p.calendario)!;
+      if (r.error === null) huecos.set(p.id, r.eventos);
+      else if (!sinLeer.has(p.id)) {
+        sinLeer.set(p.id, `${p.calendario}: ${r.error}`);
+        if (r.pasajero) pasajero = r.error;
+      }
+    }
+    // Si unos calendarios se leen y otros no, se ofrecen las horas de los que sí. Si no se lee ninguno porque Google anda mal,
+    // no es que no haya horas: es que ahora no se pueden mirar.
+    if (pasajero && conCalendario.every((p) => sinLeer.has(p.id))) return { ...vacia, lista, fallo: pasajero };
+  }
+  return { ocupado, huecos, sinLeer, lista, fallo: null };
+}
+
+/**
+ * Los huecos de cada calendario. Nunca lanza: cada uno trae su `error`. Se guardan igual que lo ocupado (la clave empieza
+ * igual, así se olvidan a la vez) y por calendario, para que el fallo de uno no tire lo bueno de los demás.
+ */
+async function leerHuecos(
+  google: GoogleCalendar,
+  calendarios: string[],
+  nombre: string,
+  desde: Date,
+  hasta: Date,
+  cache: CacheAgenda | undefined,
+  claveOcupado: string | undefined,
+): Promise<Map<string, HuecosLeidos>> {
+  const ids = [...new Set(calendarios)];
+  const fallido = (e: unknown): HuecosLeidos => ({ eventos: [], error: motivoDe(e), pasajero: true });
+  if (!cache || !claveOcupado) {
+    try {
+      return await google.huecos(ids, desde, hasta, nombre);
+    } catch (e) {
+      return new Map(ids.map((id) => [id, fallido(e)]));
+    }
+  }
+  const uno = async (id: string): Promise<[string, HuecosLeidos]> => {
+    try {
+      const r = await cache.pedir(`ocupado|huecos|${claveOcupado}|${nombre}|${id}`, VIDA_CACHE.ocupado, VIDA_CACHE.huecosViejos, async () => {
+        const leido = (await google.huecos([id], desde, hasta, nombre)).get(id)!;
+        // Un fallo pasajero no se guarda: se lanza, y así vale lo último bueno de los 2 minutos de antes.
+        if (leido.pasajero) throw new Error(leido.error ?? "Google no contesta");
+        return leido;
+      });
+      return [id, r];
+    } catch (e) {
+      return [id, fallido(e)];
+    }
+  };
+  return new Map(await Promise.all(ids.map(uno)));
 }
 
 /** Quita un tramo de una lista de tramos ocupados (al cambiar de hora, la llamada de antes no ocupa a su persona). */
@@ -159,7 +236,8 @@ export function restarTramo(tramos: Tramo[], quitar: Tramo): Tramo[] {
 
 export type Horas =
   | { ok: true; evento: EventoPublico; dias: DiaLibre[] }
-  | { ok: false; motivo: "no_existe" | "cerrado"; evento?: EventoPublico };
+  /** «sin_calendario»: las horas salen de Google Calendar y ahora no contesta. No es que no haya horas. */
+  | { ok: false; motivo: "no_existe" | "cerrado" | "sin_calendario"; evento?: EventoPublico };
 
 /** Las horas que se ofrecen, agrupadas por día de la zona del evento. Sin datos del equipo ni de nadie. */
 export async function horasLibres(deps: Deps, slug: string, opciones: { sinCache?: boolean } = {}): Promise<Horas> {
@@ -167,15 +245,21 @@ export async function horasLibres(deps: Deps, slug: string, opciones: { sinCache
   if (!d) return { ok: false, motivo: "no_existe" };
   if (!d.evento.activo) return { ok: false, motivo: "cerrado", evento: eventoPublico(d.evento) };
   const ahora = deps.ahora();
+  const nombreHueco = nombreDeHueco(d.ajustes);
   const desde = new Date(ahora.getTime() - HORA);
   const hasta = new Date(ahora.getTime() + (Math.min(MAX_DIAS_VISTA, d.evento.dias_vista) + 1) * DIA);
   const m = await mirarOcupado(deps.google, d.equipo, d.calendarios_equipo, desde, hasta, {
     cache: opciones.sinCache ? undefined : deps.cache,
     claveOcupado: `${d.evento.id}:${d.evento.dias_vista}`,
+    nombreHueco,
   });
+  if (m.fallo && nombreHueco) {
+    deps.log("[agenda] Google no contesta: sin el calendario no se ofrece ninguna hora", m.fallo);
+    return { ok: false, motivo: "sin_calendario", evento: eventoPublico(d.evento) };
+  }
   if (m.fallo) deps.log("[agenda] Google no contesta: las horas salen solo por horario", m.fallo);
   for (const [persona, motivo] of m.sinLeer) deps.log("[agenda] calendario sin leer: esa persona no recibe reservas", { persona, motivo });
-  const equipo = d.equipo.filter((c) => !m.sinLeer.has(c.id)).map((c) => horarioDe(c, d.evento.zona));
+  const equipo = d.equipo.filter((c) => !m.sinLeer.has(c.id)).map((c) => horarioDe(c, d.evento.zona, nombreHueco ? (m.huecos.get(c.id) ?? []).filter(abreHueco) : undefined));
   const libres = libresPorHora(d.evento, ahora, equipo, m.ocupado, d.reservas);
   return { ok: true, evento: eventoPublico(d.evento), dias: porDias(libres, zonaValida(d.evento.zona) ? d.evento.zona : "Europe/Madrid") };
 }
@@ -212,7 +296,7 @@ export type Confirmada = {
 
 export type ResultadoReserva =
   | Confirmada
-  | { ok: false; motivo: "no_existe" | "cerrado" | "ocupada" | "datos" | "no_se_puede_cambiar" | "demasiadas" | "otra_reserva" | "error"; errores?: Record<string, string>; detalle?: string };
+  | { ok: false; motivo: "no_existe" | "cerrado" | "ocupada" | "datos" | "no_se_puede_cambiar" | "demasiadas" | "otra_reserva" | "sin_calendario" | "error"; errores?: Record<string, string>; detalle?: string };
 
 /** Comprueba lo que escribió la persona. Devuelve la fila limpia o los errores por campo. */
 export function comprobarDatos(evento: Evento, e: EntradaReserva, cambio?: { telefono: string | null }): { ok: true; nombre: string; email: string; telefono: string | null; respuestas: Record<string, string | string[]> } | { ok: false; errores: Record<string, string> } {
@@ -269,13 +353,64 @@ function lugarDelEvento(evento: Evento, closer: Closer, telefono: string | null)
 /** ¿Se crea sala de Google Meet? Solo si el evento es de Meet y la persona del equipo no tiene su propio enlace. */
 const conMeet = (evento: Evento, closer: Closer): boolean => evento.ubicacion === "meet" && !closer.enlace_propio;
 
+/** Lo que se le dice a quien tenía una llamada que ha cambiado de hora y de persona. */
+const OTRA_PERSONA = "Cambió la llamada de hora y ahora la atiende otra persona.";
+
+/**
+ * Borra de Google un evento que ya no hace falta. Si Google falla o no está conectado, lo apunta para que la cola lo borre
+ * después. Nunca lanza. Devuelve false solo si tampoco se pudo apuntar: entonces la reserva tiene que conservar su id.
+ */
+async function borrarSuEvento(deps: Deps, r: Pick<Reserva, "id" | "inicio">, calendario: string, evento: string, avisar: boolean): Promise<boolean> {
+  let motivo = "Google no está conectado";
+  if (deps.google) {
+    try {
+      await deps.google.borrarEvento(calendario, evento, avisar);
+      return true;
+    } catch (e) {
+      if (yaNoEsta(e)) return true;
+      motivo = motivoDe(e);
+    }
+  }
+  deps.log("[agenda] no se pudo borrar un evento de Google: se vuelve a intentar en unos minutos", { reserva: r.id, e: motivo });
+  try {
+    await deps.base.apuntarSobrante({ calendario, evento_google: evento, avisar, reserva_id: r.id, inicio: r.inicio });
+    return true;
+  } catch (e) {
+    deps.log("[agenda] no se pudo apuntar el evento por borrar", { reserva: r.id, e: motivoDe(e) });
+    return false;
+  }
+}
+
+/** Una reserva cancelada suelta su evento: se borra de Google y se le quita el id. Nunca lanza: lo que falle lo termina la cola. */
+async function soltarEvento(deps: Deps, r: Pick<Reserva, "id" | "inicio" | "google_calendario" | "google_evento_id">, avisar: boolean): Promise<void> {
+  if (!r.google_evento_id || !r.google_calendario) return;
+  if (!(await borrarSuEvento(deps, r, r.google_calendario, r.google_evento_id, avisar))) return;
+  await deps.base
+    .actualizar(r.id, { google_evento_id: null, google_calendario: null })
+    .catch((e: unknown) => deps.log("[agenda] no se pudo quitar el evento de la reserva", { reserva: r.id, e: motivoDe(e) }));
+}
+
 /** Programa los correos de un suceso. Nunca lanza: si la cola falla, la reserva ya está hecha y se apunta en el registro. */
-export async function programarCorreos(deps: Deps, suceso: Suceso, r: Reserva, closer: Closer | null, motivo?: string | null): Promise<void> {
+export async function programarCorreos(
+  deps: Deps,
+  suceso: Suceso,
+  r: Reserva,
+  closer: Closer | null,
+  mas: {
+    motivo?: string | null;
+    /** En un cambio de hora, la reserva como estaba. */
+    antes?: Pick<Reserva, "inicio" | "closer_id" | "asignacion"> | null;
+    /** En un cambio hecho en el panel, lo que lo distingue de los demás cambios de la misma reserva. */
+    marca?: string | null;
+  } = {},
+): Promise<void> {
   try {
     const conPersona = r.asignacion === "asignada" ? r.closer_id : null;
     const lista = correosDeSuceso(suceso, { ...r, closer_id: conPersona }, deps.ahora(), {
       closerAvisa: !!closer && closer.avisar && !!closer.email,
-      motivo: motivo ?? null,
+      motivo: mas.motivo ?? null,
+      marca: mas.marca ?? null,
+      mismaPersona: !!conPersona && mas.antes?.asignacion === "asignada" && mas.antes.closer_id === conPersona,
     });
     await deps.base.encolar(
       lista.map((c) => ({
@@ -284,7 +419,7 @@ export async function programarCorreos(deps: Deps, suceso: Suceso, r: Reserva, c
         reserva_id: c.reserva_id,
         para: c.para,
         enviar_en: c.enviar_en,
-        datos: { inicio_programado: r.inicio, closer_programado: conPersona, motivo: c.motivo ?? null },
+        datos: { inicio_programado: r.inicio, closer_programado: conPersona, motivo: c.motivo ?? null, antes: mas.antes?.inicio ?? null },
       })),
     );
   } catch (e) {
@@ -311,7 +446,7 @@ export async function reservar(
   // El mismo envío dos veces: la reserva que ya se hizo.
   if (entrada.clave_envio) {
     const ya = await deps.base.leer({ clave_envio: entrada.clave_envio });
-    if (ya) return confirmada(ya);
+    if (ya) return deEseEnvio(deps, ya);
   }
 
   const limpio = comprobarDatos(d.evento, entrada, cambiar ? { telefono: cambiar.reserva.telefono } : undefined);
@@ -331,8 +466,11 @@ export async function reservar(
   }
   const reservas: ReservaViva[] = antes ? d.reservas.filter((r) => r.id !== antes.id) : d.reservas;
 
-  // 1. Sin Google: quién puede a esa hora.
-  const horarios = d.equipo.map((c) => horarioDe(c, d.evento.zona));
+  // 1. Sin Google: quién puede a esa hora. Si las horas salen del calendario, todavía no se sabe quién tiene hueco: aquí solo
+  // se descarta a quien ya tiene otra llamada o ha llegado a su máximo.
+  const nombreHueco = nombreDeHueco(d.ajustes);
+  const llamada: Tramo = { inicio: inicio.getTime(), fin: fin.getTime() };
+  let horarios = d.equipo.map((c) => horarioDe(c, d.evento.zona, nombreHueco ? [llamada] : undefined));
   const posibles = new Set(libresPorHora(d.evento, ahora, horarios, new Map(), reservas).get(clave) ?? []);
   if (posibles.size === 0) return { ok: false, motivo: "ocupada" };
 
@@ -344,9 +482,21 @@ export async function reservar(
     d.calendarios_equipo,
     new Date(inicio.getTime() - margen),
     new Date(fin.getTime() + margen),
-    { cache: deps.cache },
+    { cache: deps.cache, nombreHueco },
   );
+  if (m.fallo && nombreHueco) {
+    deps.log("[agenda] Google no contesta al reservar: no se confirma sin mirar el calendario", m.fallo);
+    return { ok: false, motivo: "sin_calendario" };
+  }
   if (m.fallo) deps.log("[agenda] Google no contesta al reservar: se reparte por horario", m.fallo);
+  if (nombreHueco) {
+    // La llamada tiene que caber entera en un hueco que siga abierto ahora mismo. Si su dueña movió el evento después de que
+    // se abriera la página y la hora elegida todavía cabe, vale.
+    horarios = d.equipo.map((c) => {
+      const abiertos = unirTramos((m.huecos.get(c.id) ?? []).filter(abreHueco));
+      return horarioDe(c, d.evento.zona, abiertos.some((a) => a.inicio <= llamada.inicio && llamada.fin <= a.fin) ? [llamada] : []);
+    });
+  }
   if (antes?.closer_id && m.ocupado.has(antes.closer_id)) {
     m.ocupado.set(antes.closer_id, restarTramo(m.ocupado.get(antes.closer_id) ?? [], { inicio: Date.parse(antes.inicio), fin: Date.parse(antes.fin) }));
   }
@@ -390,7 +540,7 @@ export async function reservar(
     }
     if (r.envio) {
       const ya = await deps.base.leer({ id: r.envio });
-      if (ya) return confirmada(ya);
+      if (ya) return deEseEnvio(deps, ya);
     }
     if (!r.repetida) return { ok: false, motivo: "error", detalle: "La base no aceptó la reserva" };
   }
@@ -403,8 +553,9 @@ export async function reservar(
   if (deps.google && elegido.calendario) {
     const google = deps.google;
     const calendario = elegido.calendario;
+    const esta = { id, inicio: clave };
+    let ev: { id: string; meet_url: string | null } | null = null;
     try {
-      let ev: { id: string; meet_url: string | null } | null = null;
       // Mismo calendario que la llamada de antes: se mueve su evento (la misma invitación y la misma sala).
       if (antes?.google_evento_id && antes.google_calendario === calendario && antes.closer_id === elegido.id) {
         try {
@@ -430,33 +581,30 @@ export async function reservar(
         });
       }
       await deps.base.actualizar(id, { meet_url: ev.meet_url, google_evento_id: ev.id, google_calendario: calendario, asignacion: "asignada", asignacion_error: null });
-      // Si Google tardó tanto que esta reserva se canceló mientras (la persona volvió a reservar), el evento sobra.
-      const ahoraEs = await deps.base.leer({ id });
-      if (ahoraEs?.reserva.estado === "cancelada") {
-        await google.borrarEvento(calendario, ev.id, d.evento.invitar_google).catch((e: unknown) => deps.log("[agenda] no se pudo borrar el evento sobrante", { reserva: id, e: motivoDe(e) }));
-        await deps.base.actualizar(id, { google_evento_id: null, google_calendario: null });
-      }
     } catch (e) {
       // La reserva se queda, sin evento y marcada para que alguien la asigne. Guarda su persona, así ese sitio sigue
       // contado y no se reserva dos veces; en los correos sale «con el equipo».
       deps.log("[agenda] no se pudo crear el evento: la reserva queda sin_closer", { reserva: id, persona: elegido.id, motivo: motivoDe(e) });
-      await deps.base.actualizar(id, { asignacion: "sin_closer", asignacion_error: motivoDe(e) });
+      // El evento se creó y lo que falló fue guardarlo: no puede quedarse suelto en el calendario.
+      if (ev) await borrarSuEvento(deps, esta, calendario, ev.id, d.evento.invitar_google);
+      ev = null;
+      await deps.base.actualizar(id, { asignacion: "sin_closer", asignacion_error: motivoDe(e), google_evento_id: null, google_calendario: null, meet_url: null });
+    }
+    // Si Google tardó tanto que esta reserva se canceló mientras (la persona volvió a reservar), el evento sobra.
+    if (ev && (await deps.base.leer({ id }))?.reserva.estado === "cancelada") {
+      await soltarEvento(deps, { ...esta, google_evento_id: ev.id, google_calendario: calendario }, d.evento.invitar_google);
     }
   }
 
   // La llamada de antes: si su evento no se movió, se borra de su calendario.
   if (antes?.google_evento_id && antes.google_calendario) {
     const nueva = await deps.base.leer({ id });
-    if (nueva?.reserva.google_evento_id !== antes.google_evento_id && deps.google) {
-      await deps.google
-        .borrarEvento(antes.google_calendario, antes.google_evento_id, d.evento.invitar_google)
-        .catch((e: unknown) => (yaNoEsta(e) ? undefined : deps.log("[agenda] no se pudo borrar el evento de antes", { reserva: antes.id, e: motivoDe(e) })));
-    }
-    await deps.base.actualizar(antes.id, { google_evento_id: null, google_calendario: null });
+    if (nueva?.reserva.google_evento_id === antes.google_evento_id) await deps.base.actualizar(antes.id, { google_evento_id: null, google_calendario: null });
+    else await soltarEvento(deps, antes, d.evento.invitar_google);
   }
 
   // Una persona, una llamada: sus otras reservas por venir de este evento se cancelan.
-  if (d.evento.una_por_persona && !antes) await liberarOtras(deps, d, limpio.email, id);
+  if (d.evento.una_por_persona && !antes) await liberarOtras(deps, d.evento, limpio.email, id);
 
   const hecha = await deps.base.leer({ id });
   if (!hecha) return { ok: false, motivo: "error", detalle: "La reserva no se encuentra después de guardarla" };
@@ -464,9 +612,9 @@ export async function reservar(
   if (hecha.reserva.estado === "cancelada") return { ok: false, motivo: "otra_reserva" };
 
   // 5. Los correos. Al cambiar de hora, la persona de antes (si era otra) recibe el aviso de que esa llamada ya no es suya.
-  await programarCorreos(deps, antes ? "cambiada" : "reservada", hecha.reserva, hecha.closer);
+  await programarCorreos(deps, antes ? "cambiada" : "reservada", hecha.reserva, hecha.closer, { antes });
   if (antes && antes.asignacion === "asignada" && antes.closer_id && antes.closer_id !== hecha.reserva.closer_id) {
-    await avisarCloserDeCancelacion(deps, antes, cambiar?.closer ?? null, "Cambió la llamada de hora y ahora la atiende otra persona.");
+    await avisarCloserDeCancelacion(deps, antes, cambiar?.closer ?? null, OTRA_PERSONA);
   }
   return confirmada(hecha);
 }
@@ -474,6 +622,41 @@ export async function reservar(
 /** La reserva confirmada que ve la página: con su persona del equipo solo si ya está en su calendario. */
 function confirmada(c: ReservaConContexto): Confirmada {
   return { ok: true, reserva: c.reserva, evento: c.evento, closer: c.reserva.asignacion === "asignada" ? c.closer : null, token: c.reserva.gestion_token };
+}
+
+/**
+ * El mismo envío que llega otra vez (la respuesta de la primera se perdió) recibe la llamada que se hizo con él. Si después se
+ * cambió de hora, la que vale ahora; si se canceló, no se le confirma una llamada que ya no existe.
+ */
+async function deEseEnvio(deps: Deps, ya: ReservaConContexto): Promise<ResultadoReserva> {
+  let c = ya;
+  // Por su clave de gestión se llega a la última de la cadena de cambios de hora.
+  if (c.reserva.estado === "cancelada" && c.reserva.cancelada_por === "cambio_de_hora") c = (await deps.base.leer({ token: c.reserva.gestion_token })) ?? c;
+  if (c.reserva.estado !== "cancelada") return confirmada(c);
+  return { ok: false, motivo: c.reserva.cancelada_por === "nueva_reserva" ? "otra_reserva" : "ocupada" };
+}
+
+/** Un correo a una persona del equipo por un cambio hecho en el panel. `marca` lo distingue de otros cambios de esa reserva. */
+export async function encolarCloser(
+  deps: Deps,
+  plantilla: "aviso_closer" | "cancelacion_closer",
+  reserva: string,
+  closer: Closer,
+  inicio: string,
+  marca: string,
+  motivo?: string,
+): Promise<void> {
+  if (!closer.avisar || !closer.email) return;
+  await deps.base.encolar([
+    {
+      clave: `${plantilla}:${reserva}:${closer.id}:${Date.parse(inicio)}:${marca}`,
+      plantilla,
+      reserva_id: reserva,
+      para: "closer",
+      enviar_en: deps.ahora().toISOString(),
+      datos: { inicio_programado: plantilla === "aviso_closer" ? inicio : null, closer_programado: plantilla === "aviso_closer" ? closer.id : null, motivo: motivo ?? null, closer_id: closer.id },
+    },
+  ]);
 }
 
 /** Solo el correo a la persona del equipo de que una llamada suya ya no es (la persona que reservó ya lo sabe). */
@@ -489,15 +672,11 @@ async function avisarCloserDeCancelacion(deps: Deps, r: Reserva, closer: Closer 
 }
 
 /** Cancela las otras reservas por venir de esa persona en ese evento, borra sus eventos y avisa a su persona del equipo. */
-async function liberarOtras(deps: Deps, d: DatosAgenda, email: string, nueva: string): Promise<void> {
+async function liberarOtras(deps: Deps, evento: Pick<Evento, "id" | "invitar_google">, email: string, nueva: string): Promise<void> {
   try {
-    const fuera = await deps.base.liberarOtras(d.evento.id, email, nueva);
+    const fuera = await deps.base.liberarOtras(evento.id, email, nueva);
     for (const o of fuera) {
-      if (o.google_evento_id && o.google_calendario && deps.google) {
-        await deps.google.borrarEvento(o.google_calendario, o.google_evento_id, d.evento.invitar_google).catch((e: unknown) => {
-          if (!yaNoEsta(e)) deps.log("[agenda] no se pudo borrar el evento de una reserva liberada", { reserva: o.id, e: motivoDe(e) });
-        });
-      }
+      await soltarEvento(deps, o, evento.invitar_google);
       const c = await deps.base.leer({ id: o.id });
       if (c && c.reserva.asignacion === "asignada") await avisarCloserDeCancelacion(deps, c.reserva, c.closer, "Reservó otra hora.");
     }
@@ -521,6 +700,8 @@ export type VistaGestion = {
   enlace_videollamada: string | null;
   /** Se puede cambiar o cancelar hasta que empieza. */
   se_puede_cambiar: boolean;
+  /** Está cancelada porque después reservó otra hora: la que vale es esa otra. */
+  hay_otra: boolean;
 };
 
 export function vistaGestion(c: ReservaConContexto, ahora: Date): VistaGestion {
@@ -538,6 +719,7 @@ export function vistaGestion(c: ReservaConContexto, ahora: Date): VistaGestion {
     closer: asignada && c.closer ? c.closer.nombre : null,
     enlace_videollamada: r.meet_url ?? (asignada ? c.closer?.enlace_propio : null) ?? (c.evento.ubicacion === "enlace" ? c.evento.ubicacion_detalle || null : null),
     se_puede_cambiar: r.estado === "reservada" && !pasada,
+    hay_otra: r.estado === "cancelada" && r.cancelada_por === "nueva_reserva",
   };
 }
 
@@ -554,16 +736,8 @@ export async function cancelar(deps: Deps, c: ReservaConContexto, quien: "person
   });
   if (!(cambio as { ok?: boolean } | null)?.ok) return { ok: true };
   deps.cache?.olvidar("ocupado|");
-  if (r.google_evento_id && r.google_calendario && deps.google) {
-    try {
-      await deps.google.borrarEvento(r.google_calendario, r.google_evento_id, c.evento.invitar_google);
-      await deps.base.actualizar(r.id, { google_evento_id: null, google_calendario: null });
-    } catch (e) {
-      if (yaNoEsta(e)) await deps.base.actualizar(r.id, { google_evento_id: null, google_calendario: null });
-      else deps.log("[agenda] no se pudo borrar el evento de la reserva cancelada", { reserva: r.id, e: motivoDe(e) });
-    }
-  }
-  await programarCorreos(deps, "cancelada", { ...r, estado: "cancelada", motivo_cancelacion: texto }, c.closer, texto);
+  await soltarEvento(deps, r, c.evento.invitar_google);
+  await programarCorreos(deps, "cancelada", { ...r, estado: "cancelada", motivo_cancelacion: texto }, c.closer, { motivo: texto });
   return { ok: true };
 }
 
@@ -575,26 +749,20 @@ export type ResultadoEvento = { hecho: "nada" | "borrado" | "creado" | "movido" 
  * Deja el evento de Google de una reserva como dice la base, después de un cambio en el panel (asignarla a una persona,
  * cambiarla de hora, cancelarla). Cancelada: se borra su evento. Viva y por venir: si su evento no está en el calendario
  * de su persona, se crea ahí uno nuevo y después se borra el de antes (si crear falla, el de antes se queda). Las que ya
- * pasaron no se tocan.
+ * pasaron no se tocan. Con `retomar`, la reserva se quedó a medias: si su evento llegó a crearse, se usa ese.
  */
-export async function ponerAlDiaEvento(deps: Deps, c: ReservaConContexto): Promise<ResultadoEvento> {
+export async function ponerAlDiaEvento(deps: Deps, c: ReservaConContexto, opciones: { retomar?: boolean } = {}): Promise<ResultadoEvento> {
   const r = c.reserva;
   const google = deps.google;
   const actualizar = (campos: Parameters<BaseAgenda["actualizar"]>[1]) => deps.base.actualizar(r.id, campos);
-  const borrarDeAntes = async () => {
-    if (!google || !r.google_evento_id || !r.google_calendario) return;
-    await google.borrarEvento(r.google_calendario, r.google_evento_id, c.evento.invitar_google).catch((e: unknown) => {
-      if (!yaNoEsta(e)) throw e;
-    });
-  };
+  /** Quita el evento que tenía hasta ahora. False solo si ni se ha borrado ni se ha podido apuntar para después. */
+  const quitarElDeAntes = async (): Promise<boolean> =>
+    !r.google_evento_id || !r.google_calendario || (await borrarSuEvento(deps, r, r.google_calendario, r.google_evento_id, c.evento.invitar_google));
+  const SIN_EVENTO = { google_evento_id: null, google_calendario: null };
   if (r.estado === "cancelada") {
     if (!r.google_evento_id) return { hecho: "nada" };
-    try {
-      await borrarDeAntes();
-    } catch (e) {
-      return { hecho: "error", error: motivoDe(e) };
-    }
-    await actualizar({ google_evento_id: null, google_calendario: null });
+    if (!(await quitarElDeAntes())) return { hecho: "error", error: "No se ha podido borrar el evento de Google Calendar." };
+    await actualizar(SIN_EVENTO);
     return { hecho: "borrado" };
   }
   if (Date.parse(r.inicio) <= deps.ahora().getTime()) {
@@ -605,21 +773,14 @@ export async function ponerAlDiaEvento(deps: Deps, c: ReservaConContexto): Promi
   const closer = c.closer;
   if (!closer) {
     // Sin persona, el evento de la de antes ya no tiene sitio: se borra de su calendario.
-    if (r.google_evento_id) {
-      try {
-        await borrarDeAntes();
-        await actualizar({ google_evento_id: null, google_calendario: null, meet_url: null });
-      } catch (e) {
-        deps.log("[agenda] no se pudo borrar el evento de la persona quitada", { reserva: r.id, e: motivoDe(e) });
-      }
-    }
+    if (r.google_evento_id && (await quitarElDeAntes())) await actualizar({ ...SIN_EVENTO, meet_url: null });
     if (r.asignacion !== "sin_closer") await actualizar({ asignacion: "sin_closer", asignacion_error: "Sin persona del equipo" });
     return { hecho: "sin_calendario", error: "Sin persona del equipo" };
   }
   if (!google || !closer.calendario) {
     // Sin Google (o esa persona no usa Google Calendar): la reserva es suya sin evento.
-    await borrarDeAntes().catch(() => undefined);
-    await actualizar({ asignacion: "asignada", asignacion_error: null, google_evento_id: null, google_calendario: null, meet_url: null });
+    const quitado = await quitarElDeAntes();
+    await actualizar({ asignacion: "asignada", asignacion_error: null, meet_url: null, ...(quitado ? SIN_EVENTO : {}) });
     return { hecho: "nada" };
   }
   const inicio = new Date(r.inicio);
@@ -640,8 +801,9 @@ export async function ponerAlDiaEvento(deps: Deps, c: ReservaConContexto): Promi
       return { hecho: "error", error: motivoDe(e) };
     }
   }
-  try {
-    const ev = await google.crearEvento(closer.calendario, {
+  const calendario = closer.calendario;
+  const crear = (peticion: string) =>
+    google.crearEvento(calendario, {
       titulo: rellenar(c.evento.titulo_google, { evento: c.evento.nombre, nombre: r.nombre }).trim() || c.evento.nombre,
       descripcion: descripcionEvento(r, c.evento, enlaceGestion(enlacesDe(deps, c.ajustes), r.gestion_token)),
       inicio,
@@ -651,12 +813,23 @@ export async function ponerAlDiaEvento(deps: Deps, c: ReservaConContexto): Promi
       meet: conMeet(c.evento, closer),
       lugar: lugarDelEvento(c.evento, closer, r.telefono),
       avisar: c.evento.invitar_google,
-      // Un id nuevo: el de la reserva ya lo tiene (o lo tuvo) el evento de antes.
-      peticion: `${r.id}${deps.ahora().getTime().toString(16)}`,
+      peticion,
     });
+  // Un id nuevo: el de la reserva ya lo tiene (o lo tuvo) el evento de antes.
+  const nueva = `${r.id}${deps.ahora().getTime().toString(16)}`;
+  try {
+    // Al retomarla, primero con el id de la reserva: si su evento se creó antes del corte, Google devuelve ese y no hay dos. Si
+    // ese evento ya se borró, Google responde 409 y se crea otro.
+    const ev =
+      opciones.retomar && !r.google_evento_id
+        ? await crear(r.id).catch((e: unknown) => {
+            if ((e as { estado?: number | null } | null)?.estado === 409) return crear(nueva);
+            throw e;
+          })
+        : await crear(nueva);
     const deAntes = r.google_evento_id !== ev.id || r.google_calendario !== closer.calendario;
     await actualizar({ meet_url: ev.meet_url, google_evento_id: ev.id, google_calendario: closer.calendario, asignacion: "asignada", asignacion_error: null });
-    if (deAntes) await borrarDeAntes().catch((e: unknown) => deps.log("[agenda] no se pudo borrar el evento de antes", { reserva: r.id, e: motivoDe(e) }));
+    if (deAntes) await quitarElDeAntes();
     return { hecho: "creado", meet_url: ev.meet_url };
   } catch (e) {
     deps.log("[agenda] no se pudo crear el evento al asignar", { reserva: r.id, motivo: motivoDe(e) });
@@ -665,47 +838,176 @@ export async function ponerAlDiaEvento(deps: Deps, c: ReservaConContexto): Promi
   }
 }
 
+// ───────────────────────── Lo que se quedó a medias ─────────────────────────
+
+export type InformePendientes = { eventos_borrados: number; eventos_por_borrar: number; reservas_retomadas: number };
+
+/**
+ * Termina lo que un fallo de Google o un corte del servidor dejó a medias: borra los eventos que sobran y acaba las reservas
+ * que se guardaron sin crear su evento o sin programar sus correos. Lo llama la cola cada minuto.
+ */
+export async function terminarPendientes(deps: Deps): Promise<InformePendientes> {
+  const informe: InformePendientes = { eventos_borrados: 0, eventos_por_borrar: 0, reservas_retomadas: 0 };
+  if (deps.google) {
+    const google = deps.google;
+    for (const e of await deps.base.tomarSobrantes(20)) {
+      try {
+        await google.borrarEvento(e.calendario, e.evento_google, e.avisar).catch((x: unknown) => {
+          if (!yaNoEsta(x)) throw x;
+        });
+        await deps.base.sobranteBorrado(e.calendario, e.evento_google);
+        informe.eventos_borrados += 1;
+      } catch (x) {
+        deps.log("[agenda] un evento que sobra sigue sin poder borrarse", { reserva: e.reserva_id, e: motivoDe(x) });
+        informe.eventos_por_borrar += 1;
+      }
+    }
+  }
+  for (const c of await deps.base.tomarAMedias(10)) {
+    try {
+      await retomar(deps, c, c.sin_correos);
+      informe.reservas_retomadas += 1;
+    } catch (e) {
+      deps.log("[agenda] no se pudo terminar una reserva a medias", { reserva: c.reserva.id, e: motivoDe(e) });
+    }
+  }
+  if (informe.eventos_borrados || informe.reservas_retomadas) deps.cache?.olvidar("ocupado|");
+  return informe;
+}
+
+/** Acaba una reserva a medias: su evento, las otras llamadas de esa persona y sus correos. */
+async function retomar(deps: Deps, c: ReservaConContexto, sinCorreos: boolean): Promise<void> {
+  const r = c.reserva;
+  if (r.asignacion === "asignando") await ponerAlDiaEvento(deps, c, { retomar: true });
+  if (Date.parse(r.inicio) <= deps.ahora().getTime()) return;
+  if (c.evento.una_por_persona && sinCorreos && !r.reagendada_de) await liberarOtras(deps, c.evento, r.email, r.id);
+  const hecha = await deps.base.leer({ id: r.id });
+  if (!hecha || hecha.reserva.estado !== "reservada" || hecha.reserva.asignacion === "asignando") return;
+  if (!sinCorreos) {
+    // Quien reservó ya tiene sus correos: lo que se cortó fue pasarla a otra persona en el panel, y esa todavía no lo sabe.
+    if (hecha.closer && hecha.reserva.asignacion === "asignada") await encolarCloser(deps, "aviso_closer", r.id, hecha.closer, hecha.reserva.inicio, "retomada");
+    return;
+  }
+  const antes = r.reagendada_de ? await deps.base.leer({ id: r.reagendada_de }) : null;
+  await programarCorreos(deps, antes ? "cambiada" : "reservada", hecha.reserva, hecha.closer, { antes: antes?.reserva ?? null });
+  if (antes && antes.reserva.asignacion === "asignada" && antes.reserva.closer_id !== hecha.reserva.closer_id) {
+    await avisarCloserDeCancelacion(deps, antes.reserva, antes.closer, OTRA_PERSONA);
+  }
+}
+
 // ───────────────────────── El panel: comprobar los calendarios ─────────────────────────
+
+export type PersonaComprobada = {
+  closer_id: string;
+  nombre: string;
+  calendario: string;
+  ok: boolean;
+  mira: string[];
+  error: string | null;
+  /** Sus próximos huecos abiertos (los que se tocan, juntos), los 12 primeros. */
+  huecos: { inicio: string; fin: string }[];
+  /** Cuántos huecos tiene en total en los días que se ofrecen. */
+  total_huecos: number;
+  /** Lo que Google da por ocupado dentro de esos huecos: quita horas aunque el hueco esté bien. */
+  ocupado_en_huecos: { inicio: string; fin: string }[];
+  /** Los eventos que creyó que abrían hueco y no lo abren, con su arreglo. */
+  avisos: AvisoHueco[];
+};
 
 export type Comprobacion = {
   conectado: boolean;
   forma: "oauth" | "lovable" | null;
   error: string | null;
-  personas: { closer_id: string; nombre: string; calendario: string; ok: boolean; mira: string[]; error: string | null }[];
+  /** Cómo se llama el evento que abre hueco. null: las horas salen del horario del panel. */
+  nombre_hueco: string | null;
+  /** Cuántos días hacia delante se han mirado. */
+  dias: number;
+  personas: PersonaComprobada[];
   calendarios: { id: string; nombre: string; acceso: string; principal: boolean; de: string | null }[];
 };
 
-/** Para cada persona del equipo, si Google deja leer y escribir su calendario; y los calendarios de la cuenta conectada. */
+/** Cuántos días mira el panel si nadie tiene todavía una llamada activa. */
+const DIAS_PANEL = 30;
+
+/**
+ * Para cada persona del equipo: si Google deja leer y escribir su calendario, qué huecos tiene abiertos y qué eventos suyos
+ * no abren hueco y por qué. También, los calendarios de la cuenta conectada. Siempre en el momento, sin lo guardado.
+ */
 export async function comprobarCalendarios(
   google: GoogleCalendar | null,
   forma: "oauth" | "lovable" | null,
-  personas: Pick<Closer, "id" | "nombre" | "calendario" | "calendarios_extra" | "mirar_todos">[],
+  personas: (Pick<Closer, "id" | "nombre" | "calendario" | "calendarios_extra" | "mirar_todos"> & Partial<Pick<CloserConHorario, "zona" | "semana" | "fechas">>)[],
   ahora: Date,
+  opciones: {
+    nombreHueco?: string | null;
+    /** Los eventos de la agenda con quién los atiende: de ahí salen los días que se miran y la llamada más corta de cada una. */
+    eventos?: { activo: boolean; minutos: number; dias_vista: number; closers: string[] }[];
+    /** Los calendarios de todo el equipo, si `personas` es solo una parte. */
+    calendariosEquipo?: string[];
+  } = {},
 ): Promise<Comprobacion> {
-  const deEquipo = personas.map((p) => p.calendario).filter((c): c is string => !!c);
+  const nombreHueco = opciones.nombreHueco ?? null;
+  const activos = (opciones.eventos ?? []).filter((e) => e.activo && e.closers.some((id) => personas.some((p) => p.id === id)));
+  const enVista = activos.length ? Math.max(...activos.map((e) => e.dias_vista)) : DIAS_PANEL;
+  // Con el horario del panel basta con el próximo mes para ver qué eventos tapan las franjas.
+  const dias = Math.min(nombreHueco ? MAX_DIAS_VISTA : DIAS_PANEL, enVista);
+  const hasta = ahora.getTime() + dias * DIA;
+  const deEquipo = opciones.calendariosEquipo ?? personas.map((p) => p.calendario).filter((c): c is string => !!c);
+  const sinNada = { huecos: [], total_huecos: 0, ocupado_en_huecos: [], avisos: [] };
   if (!google) {
     return {
       conectado: false,
       forma: null,
-      error: "Google Calendar no está conectado: faltan los secretos (docs/03-google-calendar.md).",
-      personas: personas.map((p) => ({ closer_id: p.id, nombre: p.nombre, calendario: p.calendario ?? "", ok: false, mira: [], error: "Sin Google" })),
+      error: nombreHueco ? "Google Calendar no está conectado: hasta que se conecte no se ofrece ninguna hora (docs/03-google-calendar.md)." : "Google Calendar no está conectado: faltan los secretos (docs/03-google-calendar.md).",
+      nombre_hueco: nombreHueco,
+      dias,
+      personas: personas.map((p) => ({ closer_id: p.id, nombre: p.nombre, calendario: p.calendario ?? "", ok: false, mira: [], error: "Sin Google", ...sinNada })),
       calendarios: [],
     };
   }
-  const m = await mirarOcupado(google, personas, deEquipo, ahora, new Date(ahora.getTime() + DIA));
+  const m = await mirarOcupado(google, personas, deEquipo, ahora, new Date(hasta), { nombreHueco });
   const mira = calendariosQueMiran(
     personas.filter((p): p is typeof p & { calendario: string } => !!p.calendario).map((p) => ({ closer_id: p.id, calendario: p.calendario, calendarios_extra: p.calendarios_extra, mirar_todos: p.mirar_todos })),
     m.lista,
     deEquipo,
   );
   const deQuien = new Map(personas.filter((p) => p.calendario).map((p) => [p.calendario!.toLowerCase(), p.nombre]));
+  const sinCalendario = nombreHueco
+    ? "Falta poner su calendario de Google: hasta entonces no recibe llamadas."
+    : "Sin calendario: solo cuenta su horario y no se crean eventos.";
   return {
     conectado: m.fallo === null,
     forma,
     error: m.fallo,
+    nombre_hueco: nombreHueco,
+    dias,
     personas: personas.map((p) => {
-      const error = p.calendario ? (m.fallo ?? m.sinLeer.get(p.id) ?? null) : "Sin calendario: solo cuenta su horario y no se crean eventos.";
-      return { closer_id: p.id, nombre: p.nombre, calendario: p.calendario ?? "", ok: !!p.calendario && error === null, mira: mira.get(p.id) ?? [], error };
+      const error = p.calendario ? (m.fallo ?? m.sinLeer.get(p.id) ?? null) : sinCalendario;
+      const eventos = m.huecos.get(p.id) ?? [];
+      const duraciones = activos.filter((e) => e.closers.includes(p.id)).map((e) => e.minutos);
+      // Un hueco en el que no cabe su llamada más corta no se cuenta: sale solo con su aviso.
+      const cabe = duraciones.length ? Math.min(...duraciones) * MINUTO : 0;
+      // Lo que abre horas: los eventos «Libre» de su calendario o, con el horario del panel, sus franjas.
+      const franjas = nombreHueco
+        ? unirTramos(eventos.filter(abreHueco))
+        : p.semana
+          ? tramosDe(horarioDe(p as CloserConHorario), ahora.getTime(), hasta).filter((t) => t.inicio < hasta)
+          : [];
+      const abiertos = franjas.filter((t) => t.fin > ahora.getTime() && t.fin - t.inicio >= cabe);
+      // Lo que Google da por ocupado dentro de sus huecos: es lo que quita horas aunque el hueco esté bien.
+      const tapan = unirTramos((m.ocupado.get(p.id) ?? []).filter((t) => abiertos.some((a) => t.inicio < a.fin && a.inicio < t.fin)));
+      return {
+        closer_id: p.id,
+        nombre: p.nombre,
+        calendario: p.calendario ?? "",
+        ok: !!p.calendario && error === null,
+        mira: mira.get(p.id) ?? [],
+        error,
+        huecos: abiertos.slice(0, 12).map((t) => ({ inicio: new Date(t.inicio).toISOString(), fin: new Date(t.fin).toISOString() })),
+        total_huecos: abiertos.length,
+        ocupado_en_huecos: tapan.slice(0, 12).map((t) => ({ inicio: new Date(t.inicio).toISOString(), fin: new Date(t.fin).toISOString() })),
+        avisos: nombreHueco ? avisosDeHuecos(eventos, nombreHueco, duraciones.length ? Math.min(...duraciones) : null, ahora.getTime()) : [],
+      };
     }),
     calendarios: (m.lista ?? []).map((e) => ({ id: e.id, nombre: e.summary ?? "", acceso: e.accessRole ?? "", principal: e.primary === true, de: deQuien.get(e.id.toLowerCase()) ?? null })),
   };

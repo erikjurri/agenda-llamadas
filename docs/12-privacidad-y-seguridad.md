@@ -14,7 +14,7 @@ Los correos enviados se guardan 180 días con su estado; después se borran solo
 - **La función pública** devuelve las horas libres y lo público del evento. Nunca devuelve nada del equipo ni de otras reservas.
 - **La página de gestionar** se abre con la clave de la reserva: 32 caracteres al azar (24 bytes), imposibles de adivinar. Quien tiene el enlace del correo ve y cambia esa reserva, nada más.
 - **El panel** solo entra con una sesión de Supabase Auth de un correo confirmado que esté en «Quién entra al panel». El papel «closer» solo ve sus llamadas.
-- **La cola de correos** solo funciona con `AGENDA_CRON_CLAVE`, que se compara en un tiempo que no depende de dónde difieren las claves.
+- **La cola de correos** solo funciona con su clave (la que crea la base, o `AGENDA_CRON_CLAVE` si la pusiste), que se compara en un tiempo que no depende de dónde difieren las claves.
 - **Las claves de Google, de Resend o de Brevo** están solo en los secretos de las funciones. Nunca llegan al navegador.
 
 ## Lo que no sale de la agenda

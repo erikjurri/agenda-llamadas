@@ -127,7 +127,7 @@ Así un botón «Reservar mi llamada» de la misma página lleva a `#agenda` y l
 | `avisoLegal` | Un texto debajo del botón de confirmar, por ejemplo el enlace a tu política de privacidad. |
 | `rutaGestionar` | La ruta de la página de gestionar, si no es `/reservar/gestionar`. |
 | `incrustada` | Dentro de un iframe: avisa a la página de fuera de su altura y de la reserva. |
-| `datosIniciales` | `{ nombre, email }` ya escritos, si tu web los tiene (de un test o un formulario anterior). |
+| `datosIniciales` | `{ nombre, email, prefijo, numero, respuestas }` que la persona ya escribió en tu web (en un test o un formulario). Lo que sea válido sale en un resumen con «Cambiar» y no se le vuelve a preguntar. Pásalo desde tu código, nunca en la dirección de la página. |
 | `volver` | Una función. Pone el botón «Volver a mi llamada» al elegir otra hora. La usa la página de gestionar; en una web normal no hace falta. |
 
 `crearApi` (en `src/agenda/conexion.ts`) admite `tiempoMaximo`, los milisegundos que espera a que el servidor conteste antes de dar la petición por perdida (25000 por defecto). Si una reserva se pierde por la red o por tiempo, la agenda la reintenta sola con la misma clave de envío, así que nunca se duplica.

@@ -2,7 +2,7 @@
 import type { DiaLibre } from "../../supabase/functions/_compartido/disponibilidad.ts";
 import type { EventoPublico } from "../../supabase/functions/_compartido/tipos.ts";
 
-export type Horas = { ok: true; evento: EventoPublico; dias: DiaLibre[] } | { ok: false; motivo: "no_existe" | "cerrado" | "demasiadas" | "error" | "red" | "tiempo"; evento?: EventoPublico | undefined };
+export type Horas = { ok: true; evento: EventoPublico; dias: DiaLibre[] } | { ok: false; motivo: "no_existe" | "cerrado" | "sin_calendario" | "demasiadas" | "error" | "red" | "tiempo"; evento?: EventoPublico | undefined };
 
 export type Confirmacion = {
   ok: true;
@@ -19,7 +19,7 @@ export type Confirmacion = {
  */
 export type Rechazo = {
   ok: false;
-  motivo: "no_existe" | "cerrado" | "ocupada" | "datos" | "no_se_puede_cambiar" | "demasiadas" | "otra_reserva" | "error" | "red" | "tiempo";
+  motivo: "no_existe" | "cerrado" | "ocupada" | "datos" | "no_se_puede_cambiar" | "demasiadas" | "otra_reserva" | "sin_calendario" | "error" | "red" | "tiempo";
   errores?: Record<string, string> | null | undefined;
   por?: "correo" | undefined;
 };
@@ -38,6 +38,8 @@ export type Gestion =
       closer: string | null;
       enlace_videollamada: string | null;
       se_puede_cambiar: boolean;
+      /** Está cancelada porque después reservó otra hora: la que vale es esa otra. */
+      hay_otra?: boolean;
     }
   | { ok: false; motivo: string };
 

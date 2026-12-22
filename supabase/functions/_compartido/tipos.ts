@@ -47,7 +47,7 @@ export type Evento = {
   preguntas: Pregunta[];
   /** El texto que sale debajo de «Llamada confirmada». */
   confirmacion: string;
-  /** Si tiene, al reservar se va a esta página (con el día, la hora y el nombre en la dirección). */
+  /** Si tiene, al reservar se va a esta página (con el enlace del evento, la hora y la zona en la dirección, sin datos de la persona). */
   redirigir_url: string | null;
   /** Una persona, una llamada: al reservar se cancelan sus otras reservas de este evento que no han pasado. */
   una_por_persona: boolean;
@@ -94,6 +94,10 @@ export type Ajustes = {
   remitente_nombre: string;
   responder_a: string | null;
   firma: string;
+  /** De dónde salen las horas: los eventos del Google Calendar de cada persona o el horario escrito en el panel. */
+  huecos_por: "calendario" | "horario";
+  /** Cómo se llama el evento de Google Calendar que abre hueco. */
+  nombre_hueco: string;
 };
 
 /** Lo que devuelve agenda_datos(): el evento, quién lo atiende con su horario y las reservas que ocupan horas. */

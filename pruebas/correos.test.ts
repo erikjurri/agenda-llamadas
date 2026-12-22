@@ -47,7 +47,7 @@ describe("la cola", () => {
     expect(informe).toMatchObject({ enviados: 2, saltados: 0, errores: 0 });
     const conf = ctx.buzon.enviados.find((e) => e.para === "cliente1@correo.com")!;
     expect(conf.asunto).toBe("Llamada reservada: martes 8 de diciembre a las 10:00");
-    expect(conf.texto).toContain("Hola, Cliente:");
+    expect(conf.texto).toContain("Hola, Cliente:\n\nTu llamada está reservada");
     expect(conf.texto).toContain("La haces con Persona 1.");
     expect(conf.texto).toContain(`https://ejemplo.com/reservar/gestionar/${r.token}`);
     expect(conf.texto).toContain("https://prueba.supabase.co/functions/v1/agenda/ics?r=");
@@ -74,6 +74,21 @@ describe("la cola", () => {
     );
     const aviso = ctx.buzon.enviados.find((e) => e.para === "persona1@ejemplo.com")!;
     expect(aviso.texto).toContain("No llego");
+    // A quien canceló no se le repite su propio motivo.
+    expect(ctx.buzon.enviados.find((e) => e.para === "cliente1@correo.com")!.texto).not.toContain("motivo");
+  });
+
+  it("si cancela el equipo, a la persona le llega el motivo; sin motivo, esa línea no sale", async () => {
+    const recibe = async (n: number, inicio: string, motivo: string | null) => {
+      const r = await reservar(ctx.deps, persona(n, inicio));
+      if (!r.ok) throw new Error("no reservó");
+      await cancelar(ctx.deps, (await ctx.deps.base.leer({ id: r.reserva.id }))!, "equipo", motivo);
+      await ctx.tocan(["cancelacion"]);
+      await enviarCorreos(ctx.deps, ctx.buzon);
+      return ctx.buzon.enviados.find((e) => e.para === `cliente${n}@correo.com`)!.texto;
+    };
+    expect(await recibe(1, MARTES_10, "Estoy enferma y prefiero darte la llamada entera otro día")).toContain("El motivo: Estoy enferma y prefiero darte la llamada entera otro día");
+    expect(await recibe(2, "2026-12-08T10:00:00.000Z", null)).not.toContain("motivo");
   });
 
   it("un recordatorio programado para una hora que después cambió no sale; sale el de la hora nueva", async () => {
@@ -89,6 +104,22 @@ describe("la cola", () => {
     expect(asuntos).toContain("Tu llamada cambia de hora: miércoles 9 de diciembre a las 10:00");
     const saltados = (await ctx.pg.query<{ estado: string; reserva_id: string }>("select estado, reserva_id from agenda_correos where plantilla = 'recordatorio_24h'")).rows;
     expect(saltados.find((x) => x.reserva_id === a.reserva.id)?.estado).toBe("saltado");
+  });
+
+  it("si la atiende la misma persona, su aviso dice «Cambio de hora» con la hora de ahora y la de antes", async () => {
+    const a = await reservar(ctx.deps, persona(1, MARTES_10));
+    if (!a.ok) throw new Error("no reservó");
+    const c = (await ctx.deps.base.leer({ id: a.reserva.id }))!;
+    const b = await reservar(ctx.deps, { ...persona(1, "2026-12-09T09:00:00.000Z"), clave_envio: "cambio" }, c);
+    if (!b.ok) throw new Error("no cambió");
+    await ctx.pg.query("update agenda_correos set enviar_en = now() - interval '1 second' where para = 'closer'");
+    await enviarCorreos(ctx.deps, ctx.buzon);
+    // El «Llamada nueva» de la primera hora no había salido todavía: ya no vale, así que solo le llega el cambio.
+    expect(ctx.buzon.enviados.map((e) => e.asunto)).toEqual(["Cambio de hora: Cliente 1, miércoles 9 de diciembre a las 10:00"]);
+    const texto = ctx.buzon.enviados[0]!.texto;
+    expect(texto).toContain("Ahora es el miércoles 9 de diciembre, de 10:00 a 10:45");
+    expect(texto).toContain("Antes era el martes 8 de diciembre, de 10:00 a 10:45");
+    expect(texto).toContain("cliente1@correo.com");
   });
 
   it("si el proveedor falla, el correo se reintenta más tarde; si el error es del correo, no", async () => {
@@ -128,7 +159,7 @@ describe("la cola", () => {
     const r = await reservar(ctx.deps, persona(1, MARTES_10));
     if (!r.ok) throw new Error("no reservó");
     await ctx.pg.query("update agenda_reservas set resultado = 'no_vino' where id = $1", [r.reserva.id]);
-    await ctx.deps.base.encolar([{ clave: `no_vino:${r.reserva.id}`, plantilla: "no_vino", reserva_id: r.reserva.id, para: "persona", enviar_en: new Date(Date.now() - 1000).toISOString(), datos: {} }]);
+    await ctx.deps.base.encolar([{ clave: `no_vino:${r.reserva.id}`, plantilla: "no_vino", reserva_id: r.reserva.id, para: "persona", enviar_en: new Date(AHORA.getTime() - 3_600_000).toISOString(), datos: {} }]);
     await enviarCorreos(ctx.deps, ctx.buzon);
     expect(ctx.buzon.enviados.some((e) => e.asunto.includes("vuelve a reservar") || e.texto.includes("/reservar/llamada"))).toBe(true);
   });
@@ -176,7 +207,32 @@ describe("las plantillas", () => {
       expect(c, nombre).not.toBeNull();
       expect(c!.asunto + c!.texto, nombre).not.toMatch(/\{\{|\}\}/);
     }
-    // En la zona de quien reserva: las 10:00 de Madrid son las 04:00 en Bogotá.
-    expect(componer("confirmacion", v, null)!.texto).toContain("de 04:00 a 04:45 (hora de Colombia)");
+    // En la zona de quien reserva: las 10:00 de Madrid son las 4 am en Bogotá.
+    expect(componer("confirmacion", v, null)!.texto).toContain("de 4 am a 4:45 am (hora de Colombia)");
+  });
+
+  it("en el aviso a la closer, cada pregunta lleva su respuesta debajo y lo que escribe la persona no se vuelve un enlace", () => {
+    const pregunta = (id: string, texto: string) => ({ id, texto, tipo: "larga", opciones: [], otro: false, obligatoria: true });
+    const v = variablesDe({
+      reserva: {
+        id: "00000000-0000-0000-0000-000000000000",
+        inicio: MARTES_10,
+        fin: "2026-12-08T09:45:00.000Z",
+        zona: "Europe/Madrid",
+        nombre: "Ana [pulsa aquí](https://malo.ejemplo)",
+        email: "cliente1@correo.com",
+        telefono: "+34 600112233",
+        respuestas: { reto: "Entra [aquí](https://malo.ejemplo)", meta: "Una pareja estable" },
+        gestion_token: "token-de-prueba-xxxxxxxxxxxxxxxx",
+      } as never,
+      evento: { nombre: "Llamada", slug: "llamada", minutos: 45, preguntas: [pregunta("reto", "¿Qué te pasa?"), pregunta("meta", "¿Qué quieres?")], ubicacion: "meet", ubicacion_detalle: "", zona: "Europe/Madrid" } as never,
+      closer: { nombre: "Persona 1", enlace_propio: null, zona: "Europe/Madrid" } as never,
+      ajustes: { negocio: "Estudio Ejemplo", web: "https://ejemplo.com", ruta_reservar: "/reservar", firma: "" } as never,
+      enlaces: { web: "https://ejemplo.com", ruta_reservar: "/reservar", funciones: "https://prueba.supabase.co/functions/v1" },
+    });
+    const c = componer("aviso_closer", v, null)!;
+    expect(c.texto).toContain("\n\n¿Qué quieres?\nUna pareja estable");
+    expect(c.html).not.toContain(">aquí</a>");
+    expect(c.html).not.toContain(">pulsa aquí</a>");
   });
 });

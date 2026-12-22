@@ -8,7 +8,7 @@
 import { cuandoEn, enlacesCalendario } from "./calendario.ts";
 import { transporteOAuth, type Transporte } from "./google.ts";
 import { lugarDeZona } from "./paises.ts";
-import { fechaEn, HORA, horaEn, MINUTO } from "./tiempo.ts";
+import { conSuArticulo, fechaEn, HORA, horaLocal, MINUTO } from "./tiempo.ts";
 import type { Ajustes, Closer, Evento, PlantillaEditada, Reserva } from "./tipos.ts";
 import { lineasRespuestas } from "./validar.ts";
 
@@ -20,6 +20,7 @@ export type NombrePlantilla =
   | "cancelacion"
   | "no_vino"
   | "aviso_closer"
+  | "cambio_closer"
   | "cancelacion_closer";
 
 export type Plantilla = { asunto: string; texto: string };
@@ -33,7 +34,8 @@ export const DESCRIPCION_PLANTILLAS: Record<NombrePlantilla, { para: "persona" |
   cancelacion: { para: "persona", cuando: "Al cancelar la llamada, la cancele quien la cancele." },
   no_vino: { para: "persona", cuando: "30 minutos después de marcar «No vino» en el panel, si no ha reservado otra." },
   aviso_closer: { para: "closer", cuando: "Cuando le toca una llamada nueva." },
-  cancelacion_closer: { para: "closer", cuando: "Cuando se cancela o se mueve una llamada suya." },
+  cambio_closer: { para: "closer", cuando: "Cuando una llamada suya cambia de hora y la sigue atendiendo." },
+  cancelacion_closer: { para: "closer", cuando: "Cuando se cancela una llamada suya o pasa a otra persona del equipo." },
 };
 
 export const PLANTILLAS: Record<NombrePlantilla, Plantilla> = {
@@ -42,7 +44,7 @@ export const PLANTILLAS: Record<NombrePlantilla, Plantilla> = {
     texto: [
       "Hola, {{nombre}}:",
       "",
-      "Tu llamada «{{evento}}» está reservada para el {{cuando}}.",
+      "Tu llamada está reservada para el {{cuando}}.",
       "La haces con {{closer}}.",
       "",
       "{{lugar}}",
@@ -62,7 +64,7 @@ export const PLANTILLAS: Record<NombrePlantilla, Plantilla> = {
     texto: [
       "Hola, {{nombre}}:",
       "",
-      "Tu llamada «{{evento}}» ha cambiado de hora.",
+      "Tu llamada ha cambiado de hora.",
       "Ahora es el {{cuando}}.",
       "La haces con {{closer}}.",
       "",
@@ -83,7 +85,7 @@ export const PLANTILLAS: Record<NombrePlantilla, Plantilla> = {
     texto: [
       "Hola, {{nombre}}:",
       "",
-      "Mañana, {{fecha}}, a las {{hora}} ({{zona}}), tienes tu llamada «{{evento}}»{{con_closer?}}.",
+      "Mañana, {{fecha}}, a las {{hora}} ({{zona}}), tienes tu llamada{{con_closer?}}.",
       "",
       "{{lugar}}",
       "",
@@ -98,7 +100,7 @@ export const PLANTILLAS: Record<NombrePlantilla, Plantilla> = {
     texto: [
       "Hola, {{nombre}}:",
       "",
-      "Dentro de una hora, a las {{hora}} ({{zona}}), empieza tu llamada «{{evento}}»{{con_closer?}}.",
+      "Dentro de una hora, a las {{hora}} ({{zona}}), empieza tu llamada{{con_closer?}}.",
       "",
       "{{lugar}}",
       "",
@@ -112,7 +114,8 @@ export const PLANTILLAS: Record<NombrePlantilla, Plantilla> = {
     texto: [
       "Hola, {{nombre}}:",
       "",
-      "Tu llamada «{{evento}}» del {{cuando}} está cancelada.",
+      "Tu llamada del {{cuando}} está cancelada.",
+      "El motivo: {{motivo_equipo}}",
       "",
       "Si quieres otra hora, la eliges aquí:",
       "[Reservar otra llamada]({{enlace_reservar}})",
@@ -125,7 +128,7 @@ export const PLANTILLAS: Record<NombrePlantilla, Plantilla> = {
     texto: [
       "Hola, {{nombre}}:",
       "",
-      "Te esperábamos en tu llamada «{{evento}}» del {{fecha}} a las {{hora}} ({{zona}}).",
+      "Te esperábamos en tu llamada del {{fecha}} a las {{hora}} ({{zona}}).",
       "Si te surgió algo, puedes elegir otra hora aquí:",
       "[Elegir otra hora]({{enlace_reservar}})",
       "",
@@ -145,13 +148,28 @@ export const PLANTILLAS: Record<NombrePlantilla, Plantilla> = {
       "{{lugar_closer}}",
     ].join("\n"),
   },
+  cambio_closer: {
+    asunto: "Cambio de hora: {{nombre_completo}}, {{fecha_closer}} a las {{hora_closer}}",
+    texto: [
+      "La llamada «{{evento}}» con {{nombre_completo}} ha cambiado de hora.",
+      "Ahora es el {{cuando_closer}}.",
+      "Antes era el {{antes_closer}}.",
+      "",
+      "Correo: {{email}}",
+      "Teléfono: {{telefono}}",
+      "",
+      "{{respuestas}}",
+      "",
+      "{{lugar_closer}}",
+    ].join("\n"),
+  },
   cancelacion_closer: {
     asunto: "Llamada cancelada: {{nombre_completo}}, {{fecha_closer}} a las {{hora_closer}}",
     texto: [
       "La llamada «{{evento}}» con {{nombre_completo}} del {{cuando_closer}} está cancelada.",
       "Motivo: {{motivo}}",
       "",
-      "El evento ya no está en tu calendario.",
+      "La llamada ya no está en tu calendario.",
     ].join("\n"),
   },
 };
@@ -176,6 +194,7 @@ export const VARIABLES: Record<string, string> = {
   cuando: "«jueves 4 de diciembre, de 18:00 a 18:45 (hora de España)».",
   fecha_closer: "La fecha en la zona de la persona del equipo.",
   hora_closer: "La hora en su zona.",
+  antes_closer: "El día y las horas de antes, en su zona. Solo en el aviso de cambio de hora.",
   cuando_closer: "El día y las horas en su zona.",
   lugar: "Cómo se entra: el enlace de Meet, «Ana te llamará al…» o la dirección.",
   lugar_closer: "Lo mismo, para la persona del equipo.",
@@ -184,7 +203,8 @@ export const VARIABLES: Record<string, string> = {
   enlace_reservar: "La página para reservar otra llamada de este evento.",
   enlace_google_calendar: "Añadir la llamada a Google Calendar.",
   enlace_ics: "Descargar el archivo para Apple, Outlook y otros calendarios.",
-  respuestas: "Sus respuestas a las preguntas, una por línea.",
+  respuestas: "Sus respuestas: cada pregunta con su respuesta debajo.",
+  motivo_equipo: "El motivo que escribe el equipo al cancelar. Si cancela la persona, su línea no sale.",
   motivo: "El motivo de la cancelación, si lo dio.",
   firma: "La firma de Ajustes.",
 };
@@ -198,7 +218,7 @@ export function plantillaDe(nombre: NombrePlantilla, cambios: Record<string, Pla
 }
 
 /** Rellena un texto con las variables. Una línea con una variable vacía (sin «?») no sale; con «?», la variable vacía
- * se quita y la línea se queda. Las líneas en blanco de más se juntan. */
+ * se quita y la línea se queda. Las líneas en blanco de más se juntan, y «a las 1 pm» sale como «a la 1 pm». */
 export function rellenar(texto: string, v: Record<string, string>): string {
   const lineas: string[] = [];
   for (const linea of texto.split(/\r?\n/)) {
@@ -208,7 +228,7 @@ export function rellenar(texto: string, v: Record<string, string>): string {
       if (!valor && !opcional) fuera = true;
       return valor;
     });
-    if (!fuera) lineas.push(hecha);
+    if (!fuera) lineas.push(conSuArticulo(hecha));
   }
   return lineas
     .join("\n")
@@ -274,6 +294,9 @@ function textoLugar(evento: Evento, enlace: string, closer: string, telefono: st
   return "Te mandamos el enlace de la videollamada antes de empezar.";
 }
 
+/** Lo que escribe la persona no puede hacerse pasar por un enlace de la agenda: se rompe la forma [texto](dirección). */
+const sinEnlaces = (t: string): string => t.replace(/\]\(/g, "] (");
+
 /** Todas las variables de una reserva. */
 export function variablesDe(d: {
   reserva: Reserva;
@@ -282,6 +305,8 @@ export function variablesDe(d: {
   ajustes: Ajustes;
   enlaces: Enlaces;
   motivo?: string | null;
+  /** La hora que tenía antes, si ha cambiado. */
+  antes?: string | null;
 }): Record<string, string> {
   const { reserva: r, evento, closer, ajustes, enlaces } = d;
   const zona = r.zona || evento.zona;
@@ -293,10 +318,11 @@ export function variablesDe(d: {
   const titulo = `${evento.nombre}${nombreCloser ? ` con ${nombreCloser}` : ""}`;
   const detalles = [enlace ? `Videollamada: ${enlace}` : "", `Cambiar o cancelar: ${enlaceGestion(enlaces, r.gestion_token)}`].filter(Boolean).join("\n");
   const cal = enlacesCalendario({ titulo, inicio, fin, detalles, lugar: enlace || (evento.ubicacion === "presencial" ? evento.ubicacion_detalle : null) });
-  const preguntas = lineasRespuestas(evento.preguntas, r.respuestas ?? {});
+  const antes = d.antes && !Number.isNaN(Date.parse(d.antes)) ? new Date(d.antes) : null;
+  const preguntas = lineasRespuestas(evento.preguntas, r.respuestas ?? {}, "\n").map(sinEnlaces);
   return {
     nombre: nombreDePila(r.nombre),
-    nombre_completo: r.nombre.trim(),
+    nombre_completo: sinEnlaces(r.nombre.trim()),
     email: r.email,
     telefono: r.telefono ?? "",
     evento: evento.nombre,
@@ -305,12 +331,13 @@ export function variablesDe(d: {
     closer: nombreCloser,
     con_closer: nombreCloser ? ` con ${nombreCloser}` : "",
     fecha: fechaEn(inicio, zona),
-    hora: horaEn(inicio, zona),
-    hora_fin: horaEn(fin, zona),
+    hora: horaLocal(inicio, zona),
+    hora_fin: horaLocal(fin, zona),
     zona: `hora de ${lugarDeZona(zona)}`,
     cuando: cuandoEn(inicio, fin, zona),
     fecha_closer: fechaEn(inicio, zonaCloser),
-    hora_closer: horaEn(inicio, zonaCloser),
+    hora_closer: horaLocal(inicio, zonaCloser),
+    antes_closer: antes ? cuandoEn(antes, new Date(antes.getTime() + fin.getTime() - inicio.getTime()), zonaCloser) : "",
     cuando_closer: cuandoEn(inicio, fin, zonaCloser),
     lugar: textoLugar(evento, enlace, nombreCloser, r.telefono ?? ""),
     lugar_closer:
@@ -328,8 +355,9 @@ export function variablesDe(d: {
     enlace_reservar: enlaceReservar(enlaces, evento.slug),
     enlace_google_calendar: cal.google,
     enlace_ics: enlaceIcs(enlaces, r.gestion_token),
-    respuestas: preguntas.join("\n"),
-    motivo: (d.motivo ?? r.motivo_cancelacion ?? "").trim(),
+    respuestas: preguntas.join("\n\n"),
+    motivo: sinEnlaces((d.motivo ?? r.motivo_cancelacion ?? "").trim()),
+    motivo_equipo: r.cancelada_por === "equipo" ? sinEnlaces((d.motivo ?? r.motivo_cancelacion ?? "").trim()) : "",
     firma: rellenar(ajustes.firma ?? "", { negocio: ajustes.negocio }),
   };
 }
@@ -368,11 +396,16 @@ export function correosDeSuceso(
   suceso: Suceso,
   r: Pick<Reserva, "id" | "inicio" | "closer_id" | "es_prueba">,
   ahora: Date,
-  opciones: { closerAvisa?: boolean; motivo?: string | null } = {},
+  /**
+   * `mismaPersona`: en un cambio de hora, la llamada la sigue atendiendo quien ya la tenía. `marca`: distingue un cambio hecho
+   * en el panel de los anteriores de la misma reserva; sin ella, al volver a una hora que ya tuvo no saldría ningún aviso.
+   */
+  opciones: { closerAvisa?: boolean; motivo?: string | null; mismaPersona?: boolean; marca?: string | null } = {},
 ): CorreoPendiente[] {
   const ya = ahora.toISOString();
   const inicio = Date.parse(r.inicio);
   const salida: CorreoPendiente[] = [];
+  const marca = opciones.marca ? `:${opciones.marca}` : "";
   const nuevo = (plantilla: NombrePlantilla, para: "persona" | "closer", enviar_en: string, extra = ""): CorreoPendiente => ({
     clave: `${plantilla}:${r.id}${extra}`,
     plantilla,
@@ -382,10 +415,12 @@ export function correosDeSuceso(
     ...(opciones.motivo ? { motivo: opciones.motivo } : {}),
   });
   if (suceso === "reservada" || suceso === "cambiada") {
-    salida.push(nuevo(suceso === "cambiada" ? "cambio" : "confirmacion", "persona", ya));
+    salida.push(nuevo(suceso === "cambiada" ? "cambio" : "confirmacion", "persona", ya, marca));
     if (inicio - 24 * HORA > ahora.getTime() + 30 * MINUTO) salida.push(nuevo("recordatorio_24h", "persona", new Date(inicio - 24 * HORA).toISOString()));
     if (inicio - HORA > ahora.getTime() + 10 * MINUTO) salida.push(nuevo("recordatorio_1h", "persona", new Date(inicio - HORA).toISOString()));
-    if (r.closer_id && opciones.closerAvisa !== false) salida.push(nuevo("aviso_closer", "closer", ya, `:${r.closer_id}`));
+    if (r.closer_id && opciones.closerAvisa !== false) {
+      salida.push(nuevo(suceso === "cambiada" && opciones.mismaPersona ? "cambio_closer" : "aviso_closer", "closer", ya, `:${r.closer_id}${marca}`));
+    }
   }
   if (suceso === "cancelada") {
     salida.push(nuevo("cancelacion", "persona", ya));
@@ -413,6 +448,7 @@ export function sigueValiendo(
     case "recordatorio_24h":
     case "recordatorio_1h":
       return r.estado === "reservada" && misma && Date.parse(r.inicio) > ahora.getTime();
+    case "cambio_closer":
     case "aviso_closer":
       return r.estado === "reservada" && misma && r.closer_id === (datos.closer_programado ?? r.closer_id) && Date.parse(r.inicio) > ahora.getTime();
     case "cancelacion":
@@ -421,7 +457,7 @@ export function sigueValiendo(
       // Cancelada, o pasada a otra persona del equipo (la de antes recibe su aviso).
       return r.estado === "cancelada" || (!!datos.closer_id && r.closer_id !== datos.closer_id);
     case "no_vino":
-      return r.resultado === "no_vino" && !datos.otra_futura;
+      return r.estado === "reservada" && misma && r.resultado === "no_vino" && !datos.otra_futura;
   }
 }
 

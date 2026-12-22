@@ -1,5 +1,6 @@
 // Las reglas de lo que escribe quien reserva. Las mismas en la página y en el servidor: si la página dejara pasar algo
 // que el servidor rechaza, la persona solo vería «No hemos podido confirmar».
+import { PAISES } from "./paises.ts";
 import type { Pregunta } from "./tipos.ts";
 
 export const LIMITES = { nombre: 120, email: 254, telefono: 20, respuestaCorta: 300, respuestaLarga: 2000, motivo: 500 } as const;
@@ -20,6 +21,25 @@ export function numeroValido(n: string): boolean {
   if (!/^[\d\s().-]*$/.test(n)) return false;
   const cifras = n.replace(/\D/g, "");
   return cifras.length >= 6 && cifras.length <= 15;
+}
+
+/** Los prefijos de la lista, del más largo al más corto: «+595…» es Paraguay antes que cualquier otro que empiece igual. */
+export const PREFIJOS = [...new Set(PAISES.map((p) => p.prefijo))].sort((a, b) => b.length - a.length);
+
+/**
+ * Un teléfono escrito entero, partido en prefijo y número. Acepta «+34 600 11 22 33» y «0034600112233». Sin prefijo, lo deja
+ * vacío en lugar de suponer un país. null si no es un teléfono o su prefijo no está en la lista de la página.
+ */
+export function partirTelefono(t: string): { prefijo: string; numero: string } | null {
+  const limpio = t.trim();
+  if (!/^\+?[\d\s().-]+$/.test(limpio)) return null;
+  const cifras = limpio.replace(/\D/g, "");
+  const internacional = limpio.startsWith("+") ? cifras : cifras.startsWith("00") ? cifras.slice(2) : null;
+  if (internacional === null) return numeroValido(cifras) ? { prefijo: "", numero: cifras } : null;
+  const prefijo = PREFIJOS.find((p) => internacional.startsWith(p.slice(1)));
+  if (!prefijo) return null;
+  const numero = internacional.slice(prefijo.length - 1);
+  return numeroValido(numero) ? { prefijo, numero } : null;
 }
 
 /** «+34 600 11 22 33» → «+34 600112233». */
@@ -62,14 +82,32 @@ export function validarRespuestas(preguntas: Pregunta[], entrada: unknown, opcio
   return { respuestas, errores: opciones.cambio ? {} : errores };
 }
 
-/** Las respuestas como líneas «Pregunta: respuesta», en el orden de las preguntas, para el evento y los correos. */
-export function lineasRespuestas(preguntas: Pregunta[], respuestas: Respuestas): string[] {
+/** Cada pregunta con su respuesta, en el orden del formulario, para el evento de Google, el resumen del CRM y los correos. */
+export function lineasRespuestas(preguntas: Pregunta[], respuestas: Respuestas, union = " "): string[] {
   return preguntas
     .filter((p) => respuestas[p.id] !== undefined)
     .map((p) => {
       const r = respuestas[p.id];
-      return `${p.texto} ${Array.isArray(r) ? r.join(", ") : r}`;
+      return `${p.texto}${union}${Array.isArray(r) ? r.join(", ") : r}`;
     });
+}
+
+/** De dónde viene la persona (las UTM, el identificador del anuncio…): hasta 12 textos cortos con nombres sencillos. */
+export function origenDe(v: unknown): Record<string, string> {
+  const origen: Record<string, string> = {};
+  if (!v || typeof v !== "object") return origen;
+  for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, 12)) {
+    if (/^[a-z_]{1,40}$/.test(k) && typeof x === "string") origen[k] = x.slice(0, 200);
+  }
+  return origen;
+}
+
+/** Compara la clave recibida con la esperada en un tiempo que no depende de dónde difieren. Sin clave puesta, nunca coincide. */
+export function claveCorrecta(recibida: string, esperada: string): boolean {
+  if (!esperada || recibida.length !== esperada.length) return false;
+  let d = 0;
+  for (let i = 0; i < esperada.length; i++) d |= recibida.charCodeAt(i) ^ esperada.charCodeAt(i);
+  return d === 0;
 }
 
 /** Una clave secreta imposible de adivinar: 24 bytes al azar en base64url (32 caracteres). */

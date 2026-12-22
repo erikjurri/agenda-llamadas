@@ -44,9 +44,10 @@ export class CacheAgenda {
   }
 }
 
-/** La lista de calendarios cambia poco: 5 minutos (y vale la de hasta 1 hora si Google falla). Lo ocupado, 45 segundos
+/** Cuando las horas salen del calendario, sin Google no se puede confirmar ninguna: lo guardado vale solo 2 minutos (huecosViejos).
+ * La lista de calendarios cambia poco: 5 minutos (y vale la de hasta 1 hora si Google falla). Lo ocupado, 45 segundos
  * (y vale lo de hasta 15 minutos si Google falla). Las reservas de la base se leen siempre, en cada visita. */
-export const VIDA_CACHE = { lista: 5 * 60_000, listaVieja: 60 * 60_000, ocupado: 45_000, ocupadoViejo: 15 * 60_000 };
+export const VIDA_CACHE = { lista: 5 * 60_000, listaVieja: 60 * 60_000, ocupado: 45_000, ocupadoViejo: 15 * 60_000, huecosViejos: 2 * 60_000 };
 
 /**
  * Un tope por minuto en la memoria del servidor, sin escribir en la base en cada visita: cuántas veces puede pedir algo

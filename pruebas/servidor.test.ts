@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { carteroConsola } from "../supabase/functions/_compartido/correos.ts";
 import { servidorCorreos, servidorPanel, servidorPublico } from "../supabase/functions/_compartido/servidor.ts";
-import { baseDePrueba, depsDePrueba, GoogleDeMentira, persona, sembrar } from "./ayuda.ts";
+import { baseDePrueba, depsDePrueba, GoogleDeMentira, MIGRACION_3, persona, sembrar } from "./ayuda.ts";
 
 const AHORA = new Date("2026-12-07T07:00:00Z");
 const MARTES_10 = "2026-12-08T09:00:00.000Z";
@@ -81,8 +81,6 @@ describe("la página pública", () => {
 
     const c = await ctx.pedir("/cambiar", { r: token, inicio: "2026-12-09T09:00:00.000Z", zona: "Europe/Madrid", clave_envio: "cambio-1" });
     expect(c.cuerpo).toMatchObject({ ok: true, reserva: { inicio: "2026-12-09T09:00:00.000Z" } });
-    // El enlace de antes ya apunta a una reserva cancelada; el nuevo, a la buena.
-    expect((await ctx.pedir(`/gestionar?r=${token}`)).cuerpo.estado).toBe("cancelada");
     const nuevo = c.cuerpo.token as string;
 
     const x = await ctx.pedir("/cancelar", { r: nuevo, motivo: "Me ha surgido un viaje" });
@@ -93,6 +91,43 @@ describe("la página pública", () => {
     const fila = (await ctx.pg.query<{ origen: Record<string, string>; motivo_cancelacion: string }>("select origen, motivo_cancelacion from agenda_reservas where gestion_token = $1", [nuevo])).rows[0]!;
     expect(fila.motivo_cancelacion).toBe("Me ha surgido un viaje");
     expect(fila.origen).toEqual({ utm_source: "instagram" });
+  });
+
+  it("el enlace del primer correo lleva a la llamada que vale, por muchos cambios de hora que haya", async () => {
+    const MIERCOLES = "2026-12-09T09:00:00.000Z";
+    const JUEVES = "2026-12-10T09:00:00.000Z";
+    const primero = (await ctx.pedir("/reservar", ctx.formulario(1))).cuerpo.token as string;
+    const cuerpo = { r: primero, inicio: MIERCOLES, zona: "Europe/Madrid", clave_envio: "cambio-a" };
+    const segundo = (await ctx.pedir("/cambiar", cuerpo)).cuerpo.token as string;
+    expect(segundo).not.toBe(primero);
+    expect((await ctx.pedir(`/gestionar?r=${primero}`)).cuerpo).toMatchObject({ ok: true, estado: "reservada", inicio: MIERCOLES, se_puede_cambiar: true, hay_otra: false });
+    // El mismo cambio enviado dos veces (la red se cortó y se repite) no crea otra reserva.
+    expect((await ctx.pedir("/cambiar", cuerpo)).cuerpo).toMatchObject({ ok: true, token: segundo });
+
+    // Segundo cambio, también desde el enlace del primer correo.
+    const c = await ctx.pedir("/cambiar", { r: primero, inicio: JUEVES, zona: "Europe/Madrid", clave_envio: "cambio-b" });
+    expect(c.cuerpo).toMatchObject({ ok: true, reserva: { inicio: JUEVES } });
+    for (const clave of [primero, segundo, c.cuerpo.token as string]) {
+      expect((await ctx.pedir(`/gestionar?r=${clave}`)).cuerpo).toMatchObject({ estado: "reservada", inicio: JUEVES });
+    }
+    expect((await ctx.pedir(`/ics?r=${primero}`)).cuerpo).toContain("DTSTART:20261210T090000Z");
+
+    // Y cancelar con él cancela la de ahora: no queda ninguna viva.
+    expect((await ctx.pedir("/cancelar", { r: primero })).cuerpo).toMatchObject({ ok: true });
+    expect((await ctx.pg.query("select 1 from agenda_reservas where estado = 'reservada'")).rows).toEqual([]);
+    expect((await ctx.pedir(`/gestionar?r=${primero}`)).cuerpo).toMatchObject({ estado: "cancelada", inicio: JUEVES, hay_otra: false });
+  });
+
+  it("si la persona reservó otra por su cuenta, el enlace de la primera solo dice que la que vale es la otra", async () => {
+    const primero = (await ctx.pedir("/reservar", ctx.formulario(1))).cuerpo.token as string;
+    const otra = await ctx.pedir("/reservar", { ...ctx.formulario(1, "2026-12-09T09:00:00.000Z"), clave_envio: "otra-vez" });
+    expect(otra.cuerpo).toMatchObject({ ok: true });
+    const g = (await ctx.pedir(`/gestionar?r=${primero}`)).cuerpo;
+    expect(g).toMatchObject({ estado: "cancelada", inicio: MARTES_10, se_puede_cambiar: false, hay_otra: true });
+    expect(JSON.stringify(g)).not.toContain(otra.cuerpo.token);
+    // Cancelar con el enlace viejo no toca la otra.
+    await ctx.pedir("/cancelar", { r: primero });
+    expect((await ctx.pedir(`/gestionar?r=${otra.cuerpo.token}`)).cuerpo.estado).toBe("reservada");
   });
 
   it("un enlace de gestionar inventado o mal formado no encuentra nada", async () => {
@@ -202,6 +237,9 @@ describe("el panel", () => {
     expect(t.cuerpo.rol).toEqual({ rol: "closer", closer_id: ctx.personas[0] });
     expect(t.cuerpo.closers).toHaveLength(1);
     expect(t.cuerpo.equipo).toEqual([]);
+    // La cifra de arriba cuenta las suyas, como su lista; la de la admin, las de todas.
+    expect(t.cuerpo.cifras).toEqual({ proximas: 1, sin_closer: 0, correos_error: 0 });
+    expect((await ctx.enPanel("admin@ejemplo.com", "todo")).cuerpo.cifras.proximas).toBe(2);
     expect((await ctx.enPanel("persona1@ejemplo.com", "evento_guardar", { evento: { nombre: "x" } })).estado).toBe(403);
     expect((await ctx.enPanel("persona1@ejemplo.com", "ajustes_guardar", { ajustes: {} })).estado).toBe(403);
 
@@ -244,5 +282,28 @@ describe("la cola de correos", () => {
     expect(mal.status).toBe(401);
     const bien = await ctx.correos(new Request(`${BASE}/agenda-correos`, { method: "POST", headers: { "x-agenda-clave": "clave-larga-de-prueba" } }));
     expect(bien.status).toBe(200);
+  });
+
+  it("vale la clave que crea la propia base, y ejecutar otra vez el SQL no la cambia", async () => {
+    ctx = await preparar();
+    const leer = async () => ((await ctx.pg.query("select valor from public.agenda_claves where nombre = 'cola'")).rows[0] as { valor: string }).valor;
+    const clave = await leer();
+    await ctx.pg.exec(MIGRACION_3);
+    expect(await leer()).toBe(clave);
+    const cola = async (valor: string) => (await ctx.correos(new Request(`${BASE}/agenda-correos`, { method: "POST", headers: { "x-agenda-clave": valor } }))).status;
+    expect(await cola(clave)).toBe(200);
+    expect(await cola(clave.slice(1))).toBe(401);
+    expect(await cola("")).toBe(401);
+  });
+
+  it("con su clave enseña la comprobación de calendarios del panel, y sin ella no", async () => {
+    ctx = await preparar();
+    const pedir = (valor: string) => ctx.correos(new Request(`${BASE}/agenda-correos/calendarios`, { method: "GET", headers: { "x-agenda-clave": valor } }));
+    expect((await pedir("otra")).status).toBe(401);
+    const bien = await pedir("clave-larga-de-prueba");
+    expect(bien.status).toBe(200);
+    const cuerpo = (await bien.json()) as { ok: boolean; personas?: unknown[] };
+    expect(cuerpo.ok).toBe(true);
+    expect(Array.isArray(cuerpo.personas)).toBe(true);
   });
 });

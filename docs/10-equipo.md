@@ -29,7 +29,7 @@ La persona con papel «closer» cambia su horario y su zona en «Mi horario» si
 
 ## Quitar a una persona
 
-Si tiene llamadas por venir, el panel no la quita: primero hay que pasarlas a otra persona (Reservas › la reserva › Asignar) o apagar «Recibe reservas». Sin llamadas por venir, se quita y sus llamadas pasadas se quedan en el historial sin persona.
+Si tiene llamadas por venir, el panel no la quita: primero hay que pasarlas a otra persona (Reservas › Ver › Pasar a otra persona) o apagar «Recibe reservas». Sin llamadas por venir, se quita y sus llamadas pasadas se quedan en el historial sin persona.
 
 ## Varias personas en un evento
 

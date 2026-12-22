@@ -6,6 +6,7 @@ import { libresPorHora, porDias, type Horario } from "../supabase/functions/_com
 
 const MIGRACION_1 = readFileSync(new URL("../supabase/migrations/20261204000000_agenda.sql", import.meta.url), "utf8");
 const MIGRACION_2 = readFileSync(new URL("../supabase/migrations/20261206000000_arreglos_revision.sql", import.meta.url), "utf8");
+const MIGRACION_3 = readFileSync(new URL("../supabase/migrations/20261222000000_arreglos_diciembre.sql", import.meta.url), "utf8");
 
 describe("revisión de la migración", () => {
   it("con los papeles y los permisos por defecto de Supabase, dos veces seguidas", async () => {
@@ -18,8 +19,8 @@ describe("revisión de la migración", () => {
       alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
       create publication supabase_realtime;
     `);
-    // Dos pasadas completas (1, 2, 1, 2): tiene que poder ejecutarse otra vez sin romperse.
-    for (const m of [MIGRACION_1, MIGRACION_2, MIGRACION_1, MIGRACION_2]) await pg.exec(m);
+    // Dos pasadas completas (1, 2, 3, 2, 3): tiene que poder ejecutarse otra vez sin romperse.
+    for (const m of [MIGRACION_1, MIGRACION_2, MIGRACION_3, MIGRACION_2, MIGRACION_3]) await pg.exec(m);
     const pub = await pg.query("select tablename from pg_publication_tables where pubname = 'supabase_realtime'");
     expect(pub.rows).toEqual([{ tablename: "agenda_pulso" }]);
     // anon no lee reservas ni llama funciones; sí lee el pulso.
@@ -38,11 +39,21 @@ describe("revisión de la migración", () => {
     expect(await prueba("anon", "select * from public.agenda_pulso")).toBe("ok");
     expect(await prueba("anon", "insert into public.agenda_pulso (tabla) values ('x')")).toMatch(/permission denied/);
     expect(await prueba("service_role", "select public.agenda_panel('{}'::jsonb)")).toBe("ok");
+    for (const rol of ["anon", "authenticated"]) {
+      expect(await prueba(rol, "select * from public.agenda_claves")).toMatch(/permission denied/);
+      expect(await prueba(rol, "select * from public.agenda_eventos_por_borrar")).toMatch(/permission denied/);
+      for (const f of ["agenda_cola_clave", "agenda_evento_sobrante_apuntar", "agenda_evento_sobrante_borrado", "agenda_eventos_sobrantes_tomar", "agenda_reservas_a_medias", "agenda_ajustes_guardar"]) {
+        expect(await prueba(rol, `select public.${f}('{}'::jsonb)`)).toMatch(/permission denied/);
+      }
+    }
+    expect(await prueba("service_role", "select public.agenda_eventos_sobrantes_tomar('{}'::jsonb)")).toBe("ok");
+    expect(await prueba("service_role", "select public.agenda_reservas_a_medias('{}'::jsonb)")).toBe("ok");
     // La secuencia del pulso queda con los permisos por defecto para anon.
     // Una función agenda_* ajena conserva sus permisos aunque se vuelva a ejecutar la migración.
     await pg.exec("create function public.agenda_mia() returns int language sql as 'select 1'; grant execute on function public.agenda_mia() to anon;");
     await pg.exec(MIGRACION_1);
     await pg.exec(MIGRACION_2);
+    await pg.exec(MIGRACION_3);
     expect(await prueba("anon", "select public.agenda_mia()")).toBe("ok");
   });
 });

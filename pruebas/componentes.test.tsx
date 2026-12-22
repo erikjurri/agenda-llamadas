@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Pruebas de los componentes (reservar, gestionar y panel) con una api y un pulso de mentira. Nacieron de la revisión
 // de una instalación real: cada caso fija un fallo que ya se corrigió.
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type AgendaApi, type Confirmacion, crearApi, type Gestion, type Horas } from "../src/agenda/api.ts";
@@ -9,6 +9,9 @@ import { GestionarReserva } from "../src/agenda/GestionarReserva.tsx";
 import { PanelAgenda } from "../src/agenda/panel/PanelAgenda.tsx";
 import { ReservaLlamada } from "../src/agenda/ReservaLlamada.tsx";
 import type { EventoPublico } from "../supabase/functions/_compartido/tipos.ts";
+
+// En un ordenador lento, un segundo de espera no basta.
+configure({ asyncUtilTimeout: 10_000 });
 
 afterEach(() => {
   cleanup();
@@ -136,21 +139,38 @@ describe("ReservaLlamada", () => {
     expect(screen.getByRole("heading", { name: "Elige un día" })).toBeTruthy();
   });
 
-  it("si la api no contesta a tiempo, avisa con un mensaje claro y deja reintentar con la misma clave de envío", async () => {
-    const reservar = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: false, motivo: "tiempo" })
-      .mockResolvedValueOnce(CONFIRMACION);
+  it("si el servidor no contesta, lo intenta otra vez solo, con la misma clave de envío", async () => {
+    const reservar = vi.fn().mockResolvedValueOnce({ ok: false, motivo: "tiempo" }).mockResolvedValueOnce(CONFIRMACION);
     const api = { ...apiConHoras(), reservar, ics: () => "#" } as unknown as AgendaApi;
     render(<ReservaLlamada api={api} evento="diagnostico" />);
     await rellenarYConfirmar();
-    expect(await screen.findByText(/tarda demasiado en contestar/)).toBeTruthy();
-    const boton = screen.getByRole("button", { name: "Confirmar la llamada" }) as HTMLButtonElement;
-    expect(boton.disabled).toBe(false);
-    fireEvent.click(boton);
-    expect(await screen.findByText("Llamada confirmada")).toBeTruthy();
+    expect(await screen.findByText("Llamada confirmada", undefined, { timeout: 4000 })).toBeTruthy();
+    expect(reservar).toHaveBeenCalledTimes(2);
     // La primera reserva pudo hacerse: con la misma clave el servidor devuelve esa y no duplica.
     expect(reservar.mock.calls[0]![0].clave_envio).toBe(reservar.mock.calls[1]![0].clave_envio);
+  });
+
+  it("sin respuesta ni al segundo intento, lo dice, y la hora que ocupa su propia reserva no sale como ocupada por otra persona", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const tiempo = { ok: false, motivo: "tiempo" };
+    const reservar = vi.fn().mockResolvedValueOnce(tiempo).mockResolvedValueOnce(tiempo).mockResolvedValueOnce(CONFIRMACION);
+    let guardada = false;
+    const horas = vi.fn(async (): Promise<Horas> => ({ ok: true, evento: EVENTO, dias: [{ dia: "2030-03-12", huecos: guardada ? [H2] : [H1, H2] }] }));
+    const api = { horas, reservar, ics: () => "#" } as unknown as AgendaApi;
+    const p = pulsoDeMentira();
+    render(<ReservaLlamada api={api} evento="diagnostico" pulso={p.pulso} />);
+    await rellenarYConfirmar();
+    expect(await screen.findByText(/tarda demasiado en contestar/, undefined, { timeout: 4000 })).toBeTruthy();
+    // La reserva sí se guardó: su hora deja de salir libre y llega el aviso en directo.
+    guardada = true;
+    const pedidas = horas.mock.calls.length;
+    act(() => p.latir());
+    await waitFor(() => expect(horas.mock.calls.length).toBe(pedidas + 1), { timeout: 2000 });
+    await act(async () => undefined);
+    expect(screen.queryByText(/se acaba de ocupar/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar la llamada" }));
+    expect(await screen.findByText("Llamada confirmada")).toBeTruthy();
+    expect(new Set(reservar.mock.calls.map((c) => c[0].clave_envio)).size).toBe(1);
   });
 
   it("un pulso escrito en línea ({ supabase } nuevo en cada render) no cambia de canal", async () => {
@@ -357,5 +377,61 @@ describe("PanelAgenda", () => {
     await act(async () => undefined);
     expect(p.cuenta().canales - antes.canales).toBe(0);
     expect(p.cuenta().quitados - antes.quitados).toBe(0);
+  });
+
+  it("el editor de un evento entra con los bloques plegados, lleva al campo que falta y guarda desde la barra de abajo", async () => {
+    const evento = {
+      id: "e1", slug: "llamada", nombre: "Llamada de valoración", anfitrion: "N", descripcion: "", foto_url: null, color: null, activo: true, minutos: 30, intervalo: null,
+      antelacion_minutos: 120, dias_vista: 21, desde: null, hasta: null, margen_antes: 0, margen_despues: 10, tope_dia: null, reparto: "equilibrado", zona: "Europe/Madrid",
+      ubicacion: "meet", ubicacion_detalle: null, telefono: "obligatorio", preguntas: [{ id: "p", texto: "¿Qué quieres?", tipo: "corta", opciones: [], otro: false, obligatoria: true }],
+      confirmacion: "", redirigir_url: null, una_por_persona: true, invitar_google: true, titulo_google: "{{evento}}", correos: {}, closers: ["c1"], proximas: 0,
+    };
+    const ana = { id: "c1", nombre: "Ana Ruiz", email: "ana@ejemplo.com", calendario: "ana@ejemplo.com", zona: "Europe/Madrid", activo: true, avisar: true, eventos: ["e1"], proximas: 0, semana: [], fechas: [] };
+    const llamadas: [string, Record<string, unknown> | undefined][] = [];
+    const api = {
+      panel: vi.fn(async (accion: string, d?: Record<string, unknown>) => {
+        llamadas.push([accion, d]);
+        if (accion === "todo") return { ...datos, eventos: [evento], closers: [ana] };
+        return accion === "reservas" ? { ok: true, reservas: [] } : { ok: true };
+      }),
+    } as unknown as AgendaApi;
+    render(<PanelAgenda api={api} />);
+    await screen.findByText("No hay reservas aquí.");
+    fireEvent.click(screen.getByRole("tab", { name: "Eventos" }));
+    fireEvent.click(screen.getByRole("button", { name: "Editar" }));
+    expect(screen.queryByLabelText(/Nombre del evento/)).toBeNull();
+    const boton = screen.getByRole("button", { name: "Guardar" }) as HTMLButtonElement;
+    expect(screen.getByText("Sin cambios por guardar")).toBeTruthy();
+    expect(boton.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /Lo básico/ }));
+    fireEvent.change(screen.getByLabelText(/Nombre del evento/), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /Lo básico/ }));
+    // Con cambios, volver avisa antes de salir.
+    fireEvent.click(screen.getByRole("button", { name: "← Volver a los eventos" }));
+    expect(screen.getByRole("button", { name: "Salir sin guardar" })).toBeTruthy();
+    fireEvent.click(boton);
+    expect(screen.getByText("Ponle nombre al evento.")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText(/Nombre del evento/));
+    fireEvent.change(screen.getByLabelText(/Nombre del evento/), { target: { value: "Llamada nueva" } });
+    fireEvent.click(boton);
+    expect(await screen.findByText("Cambios guardados")).toBeTruthy();
+    const enviado = llamadas.find(([a]) => a === "evento_guardar")?.[1] as { evento: { nombre: string }; closers: string[] };
+    expect(enviado.evento.nombre).toBe("Llamada nueva");
+    expect(enviado.closers).toEqual(["c1"]);
+    expect(boton.disabled).toBe(true);
+  });
+
+  it("quien atiende, en el móvil o donde sea, ve sus llamadas y su horario, sin lo del resto del equipo", async () => {
+    const api = {
+      panel: vi.fn(async (accion: string) =>
+        accion === "todo" ? { ...datos, rol: { rol: "closer", closer_id: "c1" } } : accion === "reservas" ? { ok: true, reservas: [] } : { ok: true },
+      ),
+    } as unknown as AgendaApi;
+    render(<PanelAgenda api={api} />);
+    await screen.findByText("No hay reservas aquí.");
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Mis llamadas", "Mi horario"]);
+    expect(screen.queryByRole("option", { name: "Sin persona asignada" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Todos los eventos" })).toBeNull();
   });
 });

@@ -4,8 +4,29 @@ import { describe, expect, it } from "vitest";
 import { CacheAgenda, TopeMinuto } from "../supabase/functions/_compartido/cache.ts";
 import { enlacesCalendario, textoIcs } from "../supabase/functions/_compartido/calendario.ts";
 import { type Horario, libresPorHora, porDias, tramosDe } from "../supabase/functions/_compartido/disponibilidad.ts";
-import { aUtc, fechaLocal, minutosDe } from "../supabase/functions/_compartido/tiempo.ts";
+import { aUtc, conSuArticulo, fechaLocal, horaLocal, minutosDe } from "../supabase/functions/_compartido/tiempo.ts";
 import { correoValido, numeroValido, prefijoValido, validarRespuestas } from "../supabase/functions/_compartido/validar.ts";
+
+describe("la hora como se escribe en cada país", () => {
+  it("en España, de 0 a 24; en Latinoamérica, con am y pm", () => {
+    // Las 17:30 UTC de un día de diciembre.
+    const tarde = "2026-12-08T17:30:00Z";
+    expect(horaLocal(tarde, "Europe/Madrid")).toBe("18:30");
+    expect(horaLocal(tarde, "Atlantic/Canary")).toBe("17:30");
+    expect(horaLocal(tarde, "America/Bogota")).toBe("12:30 pm");
+    expect(horaLocal(tarde, "America/Mexico_City")).toBe("11:30 am");
+    expect(horaLocal("2026-12-08T18:00:00Z", "America/Bogota")).toBe("1 pm");
+    expect(horaLocal("2026-12-08T17:00:00Z", "America/Bogota")).toBe("12 pm");
+    expect(horaLocal("2026-12-08T05:00:00Z", "America/Bogota")).toBe("12 am");
+    expect(horaLocal("2026-12-08T05:15:00Z", "America/Bogota")).toBe("12:15 am");
+  });
+
+  it("«a las 1 pm» sale como «a la 1 pm», y las demás horas se quedan igual", () => {
+    expect(conSuArticulo("Mañana a las 1 pm tienes tu llamada")).toBe("Mañana a la 1 pm tienes tu llamada");
+    expect(conSuArticulo("el martes a las 1:30 pm")).toBe("el martes a la 1:30 pm");
+    expect(conSuArticulo("a las 11 am, a las 12 pm y a las 13:00")).toBe("a las 11 am, a las 12 pm y a las 13:00");
+  });
+});
 
 describe("zonas y cambios de hora", () => {
   it("las 10:00 de Madrid son las 09:00 UTC en invierno y las 08:00 en verano", () => {

@@ -204,7 +204,7 @@
 }
 .ag-zona {
   display: block;
-  margin-top: 18px;
+  margin-bottom: 14px;
   font-size: 14px;
 }
 .ag-zona span {
@@ -266,6 +266,10 @@
 }
 .ag-seguir {
   grid-column: 1 / -1;
+  scroll-margin: 16px 0;
+}
+.ag-horas {
+  scroll-margin: 16px 0;
 }
 
 /* ── Botones ── */
@@ -361,6 +365,25 @@
 }
 .ag-otro {
   margin-top: 6px;
+}
+.ag-resumen {
+  margin: 0 0 18px;
+  padding: 12px 16px;
+  border: 1px solid var(--ag-linea);
+  border-radius: 8px;
+}
+.ag-resumen > p:first-child span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.ag-enlace {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ag-acento);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 .ag-ayuda {
   font-size: 14px;
@@ -570,6 +593,9 @@
   overflow-x: auto;
 }
 .agp-boton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 36px;
   padding: 0 14px;
   border: 1px solid var(--ag-acento);
@@ -577,6 +603,7 @@
   background: var(--ag-acento);
   color: #fff;
   font-weight: 600;
+  text-decoration: none;
   cursor: pointer;
 }
 .agp-boton:disabled {
@@ -733,5 +760,216 @@
   }
   .agp-dia {
     grid-template-columns: 1fr;
+  }
+}
+
+.agp-filtros {
+  margin-bottom: 14px;
+}
+.agp .agp-filtros > select {
+  max-width: 260px;
+}
+.agp .agp-filtros > input {
+  max-width: 300px;
+}
+.agp-mayus::first-letter {
+  text-transform: uppercase;
+}
+.agp-llamadas {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.agp-llamadas th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--ag-tinta-2);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ag-linea);
+}
+.agp-llamadas td {
+  padding: 10px;
+  border-bottom: 1px solid var(--ag-linea);
+  vertical-align: top;
+}
+.agp-llamadas > thead + tbody > tr:first-child {
+  border-top: 0;
+}
+/* La ficha de una llamada: hablar con la persona, lo que contestó y lo que se puede hacer con su llamada. */
+.agp-ficha > td {
+  background: var(--ag-suave);
+}
+.agp-ficha-dentro {
+  display: grid;
+  gap: 16px;
+  padding: 6px 0;
+}
+.agp-ficha-dentro > p {
+  margin: 0;
+}
+.agp-respuestas {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  max-width: 680px;
+}
+.agp-respuestas dt {
+  color: var(--ag-tinta-2);
+}
+.agp-respuestas dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agp-acciones {
+  padding-top: 4px;
+}
+.agp-paso {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+.agp-paso .agp-campo {
+  flex: 0 1 300px;
+}
+.agp-paso .agp-ayuda {
+  flex-basis: 100%;
+  margin: 0;
+}
+/* Los bloques de un evento: plegados dicen qué llevan dentro, y se abren solo los que se quieren cambiar. */
+.agp .agp-plegable {
+  padding: 0;
+}
+.agp .agp-plegable > h3 {
+  margin: 0;
+}
+.agp-plegable > h3 > button {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 72px;
+  padding: 14px 24px;
+  border: 0;
+  border-radius: var(--ag-radio);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.agp-plegable > h3 > button:hover {
+  background: var(--ag-suave);
+}
+.agp-plegable small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ag-tinta-2);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.agp-plegable i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin: 0 4px 6px 0;
+  border: solid var(--ag-tinta-2);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.agp-plegable [aria-expanded="true"] i {
+  margin-bottom: -4px;
+  transform: rotate(225deg);
+}
+.agp-dentro:not([hidden]) {
+  padding: 8px 24px 24px;
+}
+/* Abajo y siempre a la vista: si queda algo por guardar y el botón para guardarlo. */
+.agp-guardar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 12px 24px;
+  border: 1px solid var(--ag-linea);
+  border-radius: var(--ag-radio);
+  background: var(--ag-fondo);
+}
+.agp-lista {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.agp-lista li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  border: 1px solid var(--ag-linea);
+  border-radius: var(--ag-radio-p);
+}
+
+/* En el móvil: cada llamada en una tarjeta, se lee entera sin mover la pantalla de lado. */
+@container agp (max-width: 720px) {
+  .agp .agp-filtros > select,
+  .agp .agp-filtros > input {
+    max-width: none;
+  }
+  .agp-llamadas,
+  .agp-llamada,
+  .agp-llamada tr,
+  .agp-llamada td {
+    display: block;
+  }
+  .agp-llamadas thead {
+    display: none;
+  }
+  .agp-llamada {
+    overflow: hidden;
+    margin-bottom: 10px;
+    border: 1px solid var(--ag-linea);
+    border-radius: var(--ag-radio-p);
+    background: var(--ag-fondo);
+  }
+  .agp-llamada tr {
+    padding: 14px 16px;
+  }
+  .agp-llamada .agp-ficha {
+    padding: 0;
+  }
+  .agp-llamada tr td:nth-child(n) {
+    border: 0;
+    padding: 2px 0;
+  }
+  .agp-llamada .agp-ficha td:nth-child(n) {
+    padding: 14px 16px;
+  }
+  .agp-llamada .agp-enlace {
+    min-height: 44px;
+  }
+  .agp-llamada .agp-ver {
+    width: 100%;
+    margin-top: 8px;
+    border: 1px solid var(--ag-linea);
+    border-radius: 999px;
+    text-align: center;
+  }
+  .agp-plegable > h3 > button {
+    padding: 14px 18px;
+  }
+  .agp-dentro:not([hidden]) {
+    padding: 8px 18px 20px;
   }
 }

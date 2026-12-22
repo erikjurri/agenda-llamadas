@@ -123,9 +123,24 @@ export function zonaValida(zona: string | null | undefined): zona is string {
   }
 }
 
-/** «18:00» de un instante en una zona, con reloj de 24 horas. */
+/** «18:00» de un instante en una zona, con reloj de 24 horas. Para calcular; lo que se lee en pantalla sale de `horaLocal`. */
 export const horaEn = (iso: string | Date, zona: string): string =>
   new Date(iso).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: zona });
+
+/** ¿En esa zona se dicen las horas con am y pm? En toda América sí; en España y el resto de Europa, de 0 a 24. */
+const conAmPm = (zona: string) => /^(America\/|Pacific\/(Honolulu|Easter)$)/.test(zona);
+
+/** La hora como se escribe en el país de quien la lee: «13:00» en España y «1 pm» o «4:30 pm» en Latinoamérica. */
+export function horaLocal(iso: string | Date, zona: string): string {
+  const h24 = horaEn(iso, zona);
+  if (!conAmPm(zona)) return h24;
+  const h = Number(h24.slice(0, 2)) % 24;
+  const min = h24.slice(3, 5);
+  return `${h % 12 || 12}${min === "00" ? "" : `:${min}`} ${h < 12 ? "am" : "pm"}`;
+}
+
+/** «a las 1 pm» se dice «a la 1 pm». */
+export const conSuArticulo = (texto: string): string => texto.replace(/\blas (?=1(:\d{2})? [ap]m\b)/g, "la ");
 
 /** «jueves 4 de diciembre» (con el año si se pide) de un instante en una zona. */
 export function fechaEn(iso: string | Date, zona: string, conAnio = false): string {

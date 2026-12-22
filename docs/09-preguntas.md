@@ -24,7 +24,7 @@ Cada evento tiene sus preguntas, en Panel › Eventos › el evento › **Formul
 ## Dónde salen las respuestas
 
 - En el panel, al abrir la reserva.
-- En el correo a la persona del equipo (`{{respuestas}}`), una por línea: «¿Qué quieres resolver? Vender mi programa».
+- En el correo a la persona del equipo (`{{respuestas}}`), cada pregunta con su respuesta debajo.
 - En la descripción del evento de Google Calendar, para tenerlas a mano en la llamada.
 
 ## Cómo se comprueban

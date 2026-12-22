@@ -8,6 +8,10 @@
 //   4. y no ha llegado a su máximo de llamadas de ese día.
 // Las horas salen de una sola rejilla en la zona del negocio: cada `intervalo` minutos desde las 00:00 (sin intervalo,
 // cada duración). Así tres personas libres a las 18:00 dan una sola «18:00», aunque cada una dé sus horas en su país.
+//
+// Cuando las horas salen del Google Calendar de cada persona (`abiertos`), no hay rejilla: un hueco de 16:15 a 18:00 da las
+// 16:15 y, desde ahí, una hora cada `intervalo`.
+import { unirTramos } from "./huecos.ts";
 import { aUtc, claveDiaEn, DIA, diaMas, fechaLocal, MAX_DIAS_VISTA, MINUTO, minutosDe, zonaValida } from "./tiempo.ts";
 
 export type Franja = { desde: string; hasta: string };
@@ -23,6 +27,11 @@ export type Horario = {
   fechas: { fecha: string; franjas: Franja[] }[];
   /** Máximo de llamadas al día de esta persona, sumando todos los eventos. null: sin máximo. */
   tope_dia?: number | null;
+  /**
+   * Los huecos que esta persona abre en su Google Calendar, cada evento por separado. Si vienen, mandan sobre la semana y las
+   * fechas: solo se reserva dentro de ellos, y sus horas empiezan donde empieza cada evento.
+   */
+  abiertos?: Tramo[];
 };
 
 /** Las reglas de un evento que deciden las horas. */
@@ -189,7 +198,7 @@ export function libresPorHora(
   const personas = equipo.map((h) => ({
     h,
     zona: zonaDe.get(h.closer_id)!,
-    tramos: tramosDe({ ...h, zona: zonaDe.get(h.closer_id)! }, v.inicio - DIA, v.fin + DIA),
+    tramos: h.abiertos ? unirTramos(h.abiertos) : tramosDe({ ...h, zona: zonaDe.get(h.closer_id)! }, v.inicio - DIA, v.fin + DIA),
     ocupado: juntarOcupado(ocupado.get(h.closer_id) ?? []),
     llamadas: llamadas.get(h.closer_id) ?? [],
     iTramo: 0,
@@ -200,12 +209,23 @@ export function libresPorHora(
     claveDia: claveDia(zonaDe.get(h.closer_id)!),
   }));
 
-  // La rejilla del negocio, desde el día de antes (por las zonas que van por detrás) hasta el final de la ventana.
+  const candidatas: number[] = [];
+  // Los huecos del calendario: desde el principio de cada uno (redondeado a los 5 minutos siguientes), una hora cada paso.
+  const saltos = paso * MINUTO;
+  for (const h of equipo) {
+    for (const a of h.abiertos ?? []) {
+      const primera = Math.ceil(a.inicio / (5 * MINUTO)) * 5 * MINUTO;
+      const saltadas = Math.max(0, Math.ceil((v.inicio - primera) / saltos));
+      for (let t = primera + saltadas * saltos; t < a.fin && t < v.fin; t += saltos) candidatas.push(t);
+    }
+  }
+  // La rejilla del negocio, desde el día de antes (por las zonas que van por detrás) hasta el final de la ventana. Solo hace
+  // falta para quien va por su horario de la semana.
+  const conRejilla = equipo.some((h) => !h.abiertos);
   const hoy = fechaLocal(new Date(v.inicio), zonaEvento);
   const dias = Math.ceil((v.fin - v.inicio) / DIA) + 1;
-  const candidatas: number[] = [];
   const inicios = [];
-  for (let i = -1; i <= dias + 1; i++) {
+  for (let i = -1; conRejilla && i <= dias + 1; i++) {
     const f = diaMas(hoy, i);
     inicios.push({ f, ms: aUtc(f.anio, f.mes, f.dia, 0, 0, zonaEvento).getTime() });
   }

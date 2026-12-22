@@ -3,13 +3,16 @@
 // Quien entra tiene que estar en agenda_equipo (docs/06-panel.md explica cómo dar el primer acceso).
 import { useCallback, useEffect, useState } from "react";
 import { lugarDeZona } from "../../../supabase/functions/_compartido/paises.ts";
-import { fechaEn, horaEn } from "../../../supabase/functions/_compartido/tiempo.ts";
-import type { Ajustes as TipoAjustes, Reserva } from "../../../supabase/functions/_compartido/tipos.ts";
+import { fechaEn, horaLocal } from "../../../supabase/functions/_compartido/tiempo.ts";
+import type { Ajustes as TipoAjustes } from "../../../supabase/functions/_compartido/tipos.ts";
+import type { Comprobacion } from "../../../supabase/functions/_compartido/reservar.ts";
 import type { AgendaApi } from "../api.ts";
 import { type FuentePulso, usarPulso } from "../pulso.ts";
-import { Campo, type Contexto, copiar, type DatosPanel } from "./comun.tsx";
+import { Campo, type Contexto, type DatosPanel } from "./comun.tsx";
 import { Equipo, MisHoras } from "./Equipo.tsx";
 import { Eventos } from "./Eventos.tsx";
+import { type Accion, Ficha, type FilaReserva } from "./Ficha.tsx";
+import { Huecos } from "./Huecos.tsx";
 
 export type PropsPanel = {
   api: AgendaApi;
@@ -83,16 +86,18 @@ export function PanelAgenda(p: PropsPanel) {
       <h1>Agenda</h1>
       <div className="agp-cifras">
         <span>
-          <strong>{datos.cifras.proximas}</strong>llamadas por venir
+          <strong>{datos.cifras.proximas}</strong>{" "}
+          {datos.cifras.proximas === 1 ? "llamada por venir" : "llamadas por venir"}
         </span>
         {datos.cifras.sin_closer > 0 && (
           <span className="agp-alerta">
-            <strong>{datos.cifras.sin_closer}</strong>sin persona asignada
+            <strong>{datos.cifras.sin_closer}</strong> sin persona asignada
           </span>
         )}
         {admin && datos.cifras.correos_error > 0 && (
           <span className="agp-alerta">
-            <strong>{datos.cifras.correos_error}</strong>correos con error esta semana
+            <strong>{datos.cifras.correos_error}</strong>{" "}
+            {datos.cifras.correos_error === 1 ? "correo con error esta semana" : "correos con error esta semana"}
           </span>
         )}
       </div>
@@ -128,7 +133,6 @@ export function PanelAgenda(p: PropsPanel) {
 
 // ───────────────────────── Reservas ─────────────────────────
 
-type FilaReserva = Reserva & { evento_nombre: string; evento_slug: string; closer_nombre: string | null; enlace_gestion_token: string };
 type Filtro = "proximas" | "sin_closer" | "pasadas" | "canceladas";
 
 function Reservas({ ctx, pulso }: { ctx: Contexto; pulso?: FuentePulso }) {
@@ -157,24 +161,25 @@ function Reservas({ ctx, pulso }: { ctx: Contexto; pulso?: FuentePulso }) {
   // Una reserva nueva sale sola en la lista.
   usarPulso(pulso, () => void cargar());
 
-  async function accion(nombre: string, datos: Record<string, unknown>, hecho: string) {
+  const accion: Accion = async (nombre, datos, hecho) => {
     const r = await ctx.api.panel<{ error?: string }>(nombre, datos);
     if (!r.ok) ctx.avisar(r.error ?? "No se ha podido hacer.", true);
     else ctx.avisar(hecho);
     await Promise.all([cargar(), ctx.recargar()]);
-  }
+    return r.ok;
+  };
 
   return (
     <div>
-      <div className="agp-fila" style={{ marginBottom: 14 }}>
-        <select value={filtro} onChange={(e) => setFiltro(e.target.value as Filtro)} style={{ maxWidth: 220 }} aria-label="Qué reservas">
+      <div className="agp-fila agp-filtros">
+        <select value={filtro} onChange={(e) => setFiltro(e.target.value as Filtro)} aria-label="Qué llamadas">
           <option value="proximas">Por venir</option>
-          <option value="sin_closer">Sin persona asignada</option>
+          {admin && <option value="sin_closer">Sin persona asignada</option>}
           <option value="pasadas">Pasadas</option>
           <option value="canceladas">Canceladas</option>
         </select>
-        {admin && (
-          <select value={evento} onChange={(e) => setEvento(e.target.value)} style={{ maxWidth: 260 }} aria-label="Evento">
+        {admin && ctx.datos.eventos.length > 1 && (
+          <select value={evento} onChange={(e) => setEvento(e.target.value)} aria-label="Evento">
             <option value="">Todos los eventos</option>
             {ctx.datos.eventos.map((e) => (
               <option key={e.id} value={e.id}>
@@ -183,10 +188,10 @@ function Reservas({ ctx, pulso }: { ctx: Contexto; pulso?: FuentePulso }) {
             ))}
           </select>
         )}
-        <input placeholder="Buscar por nombre, correo o teléfono" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ maxWidth: 300 }} aria-label="Buscar" />
+        <input placeholder="Buscar por nombre, correo o teléfono" value={busca} onChange={(e) => setBusca(e.target.value)} aria-label="Buscar" />
         <label className="agp-marca">
           <input type="checkbox" checked={pruebas} onChange={(e) => setPruebas(e.target.checked)} />
-          <span>Con las de prueba</span>
+          <span>Incluir las de prueba</span>
         </label>
       </div>
       {fallo && (
@@ -197,24 +202,23 @@ function Reservas({ ctx, pulso }: { ctx: Contexto; pulso?: FuentePulso }) {
           </button>
         </div>
       )}
-      <div className="agp-bloque agp-envoltura">
+      <div className="agp-envoltura">
         {!filas ? (
           <p className="agp-sub">{fallo ? "No se han podido cargar las reservas." : "Cargando…"}</p>
         ) : filas.length === 0 ? (
           <p className="agp-sub">No hay reservas aquí.</p>
         ) : (
-          <table className="agp-tabla">
+          <table className="agp-llamadas">
             <thead>
               <tr>
                 <th>Cuándo</th>
                 <th>Persona</th>
                 <th>Evento</th>
-                <th>La atiende</th>
+                <th>{admin ? "La atiende" : "Estado"}</th>
                 <th />
               </tr>
             </thead>
-            <tbody>
-              {filas.map((r) => {
+            {filas.map((r) => {
                 const evento = ctx.datos.eventos.find((e) => e.id === r.evento_id);
                 const zona = evento?.zona ?? "Europe/Madrid";
                 return (
@@ -230,7 +234,6 @@ function Reservas({ ctx, pulso }: { ctx: Contexto; pulso?: FuentePulso }) {
                   />
                 );
               })}
-            </tbody>
           </table>
         )}
       </div>
@@ -244,24 +247,20 @@ function FilaDeReserva(p: {
   abierta: boolean;
   abrir: () => void;
   ctx: Contexto;
-  accion: (n: string, d: Record<string, unknown>, hecho: string) => Promise<void>;
+  accion: Accion;
   preguntas: { id: string; texto: string }[];
 }) {
-  const { r, zona, ctx } = p;
-  const admin = ctx.datos.rol.rol === "admin";
-  const [persona, setPersona] = useState(r.closer_id ?? "");
-  const [nueva, setNueva] = useState("");
-  const pasada = Date.parse(r.inicio) < Date.now();
+  const { r, zona } = p;
   const sinPersona = r.estado === "reservada" && r.asignacion === "sin_closer";
-  const evento = ctx.datos.eventos.find((e) => e.id === r.evento_id);
-  const posibles = ctx.datos.closers.filter((c) => c.activo && (evento?.closers.includes(c.id) ?? true));
+  // La closer solo ve sus llamadas: su nombre en cada fila no le dice nada.
+  const admin = p.ctx.datos.rol.rol === "admin";
   return (
-    <>
+    <tbody className="agp-llamada">
       <tr>
         <td>
-          <strong>{fechaEn(r.inicio, zona)}</strong>
+          <strong className="agp-mayus">{fechaEn(r.inicio, zona)}</strong>
           <br />
-          {horaEn(r.inicio, zona)} a {horaEn(r.fin, zona)} <span className="agp-sub">({lugarDeZona(zona)})</span>
+          {horaLocal(r.inicio, zona)} a {horaLocal(r.fin, zona)} <span className="agp-sub">({lugarDeZona(zona)})</span>
         </td>
         <td>
           {r.nombre}
@@ -278,121 +277,39 @@ function FilaDeReserva(p: {
         <td>{r.evento_nombre}</td>
         <td>
           {r.estado === "cancelada" ? (
-            <span className="agp-estado">Cancelada</span>
+            <span className="agp-estado">{r.cancelada_por === "cambio_de_hora" ? "Cambió de hora" : r.cancelada_por === "nueva_reserva" ? "Reservó otra" : "Cancelada"}</span>
           ) : sinPersona ? (
             <span className="agp-estado agp-mal" title={r.asignacion_error ?? ""}>
               Sin persona
             </span>
           ) : (
-            (r.closer_nombre ?? "—")
+            admin && (r.closer_nombre ?? "Sin nombre")
           )}
           {r.resultado && (
             <>
-              <br />
+              {admin && <br />}
               <span className={`agp-estado ${r.resultado === "no_vino" ? "agp-mal" : "agp-bien"}`}>{r.resultado === "no_vino" ? "No vino" : "Vino"}</span>
             </>
           )}
         </td>
         <td>
-          <button className="agp-enlace" onClick={p.abrir} aria-expanded={p.abierta}>
+          <button className="agp-enlace agp-ver" onClick={p.abrir} aria-expanded={p.abierta} aria-label={`${p.abierta ? "Cerrar" : "Ver"} la llamada de ${r.nombre}`}>
             {p.abierta ? "Cerrar" : "Ver"}
           </button>
         </td>
       </tr>
       {p.abierta && (
-        <tr>
-          <td colSpan={5} style={{ background: "var(--ag-suave)" }}>
-            {sinPersona && r.asignacion_error && <p className="agp-aviso agp-mal">Google no pudo crear el evento: {r.asignacion_error}. Asígnala a una persona para crearlo otra vez.</p>}
-            {Object.keys(r.respuestas ?? {}).length > 0 && (
-              <div style={{ marginBottom: 12 }}>
-                {p.preguntas
-                  .filter((q) => r.respuestas[q.id] !== undefined)
-                  .map((q) => (
-                    <p key={q.id}>
-                      <strong>{q.texto}</strong> {Array.isArray(r.respuestas[q.id]) ? (r.respuestas[q.id] as string[]).join(", ") : (r.respuestas[q.id] as string)}
-                    </p>
-                  ))}
-              </div>
-            )}
-            {r.motivo_cancelacion && (
-              <p>
-                <strong>Motivo de la cancelación:</strong> {r.motivo_cancelacion}
-              </p>
-            )}
-            {Object.keys(r.origen ?? {}).length > 0 && <p className="agp-sub">Origen: {Object.entries(r.origen).map(([k, v]) => `${k}=${v}`).join(" · ")}</p>}
-            {r.meet_url && (
-              <p>
-                <a href={r.meet_url} target="_blank" rel="noopener noreferrer">
-                  {r.meet_url}
-                </a>
-              </p>
-            )}
-            {r.estado === "reservada" && (
-              <div className="agp-fila" style={{ gap: 14, marginTop: 8 }}>
-                {pasada ? (
-                  <>
-                    <button className="agp-boton agp-claro" onClick={() => void p.accion("reserva_resultado", { id: r.id, resultado: "asistio" }, "Apuntado: vino.")}>
-                      Vino
-                    </button>
-                    <button className="agp-boton agp-claro" onClick={() => void p.accion("reserva_resultado", { id: r.id, resultado: "no_vino" }, "Apuntado: no vino. Le llega un correo para reservar otra hora.")}>
-                      No vino
-                    </button>
-                  </>
-                ) : (
-                  admin && (
-                    <>
-                      <span className="agp-fila">
-                        <select value={persona} onChange={(e) => setPersona(e.target.value)} style={{ maxWidth: 200 }} aria-label="Persona del equipo">
-                          <option value="">Elige a quién</option>
-                          {posibles.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.nombre}
-                            </option>
-                          ))}
-                        </select>
-                        <button className="agp-boton agp-claro" disabled={!persona} onClick={() => void p.accion("reserva_asignar", { id: r.id, closer_id: persona }, "Asignada. Se ha creado el evento en su calendario.")}>
-                          {sinPersona ? "Asignar" : "Pasar a esta persona"}
-                        </button>
-                      </span>
-                      <span className="agp-fila">
-                        <input type="datetime-local" value={nueva} onChange={(e) => setNueva(e.target.value)} style={{ maxWidth: 220 }} aria-label="Hora nueva (en la hora de tu ordenador)" />
-                        <button className="agp-boton agp-claro" disabled={!nueva} onClick={() => void p.accion("reserva_cambiar_hora", { id: r.id, inicio: new Date(nueva).toISOString() }, "Hora cambiada. Le llega el correo del cambio.")}>
-                          Cambiar de hora
-                        </button>
-                      </span>
-                      <button
-                        className="agp-boton agp-peligro"
-                        onClick={() => {
-                          const motivo = prompt("¿Por qué se cancela? Le llega a la persona en el correo (puedes dejarlo vacío).");
-                          if (motivo !== null) void p.accion("reserva_cancelar", { id: r.id, motivo }, "Cancelada. Le llega el correo de la cancelación.");
-                        }}
-                      >
-                        Cancelar
-                      </button>
-                    </>
-                  )
-                )}
-                <button className="agp-enlace" onClick={() => void copiar(`${ctx.urlReservar}/gestionar/${r.enlace_gestion_token}`, ctx.avisar, "Enlace de cambiar o cancelar copiado")}>
-                  Copiar su enlace de cambiar o cancelar
-                </button>
-              </div>
-            )}
+        <tr className="agp-ficha">
+          <td colSpan={5}>
+            <Ficha r={r} zona={zona} ctx={p.ctx} accion={p.accion} preguntas={p.preguntas} />
           </td>
         </tr>
       )}
-    </>
+    </tbody>
   );
 }
 
 // ───────────────────────── Google Calendar ─────────────────────────
-
-type Comprobacion = {
-  conectado: boolean;
-  forma: "oauth" | "lovable" | null;
-  error: string | null;
-  personas: { closer_id: string; nombre: string; calendario: string; ok: boolean; mira: string[]; error: string | null }[];
-  calendarios: { id: string; nombre: string; acceso: string; principal: boolean; de: string | null }[];
-};
 
 function Calendarios({ ctx }: { ctx: Contexto }) {
   const [c, setC] = useState<Comprobacion | null>(null);
@@ -443,6 +360,15 @@ function Calendarios({ ctx }: { ctx: Contexto }) {
               Si una persona sale en rojo, tiene que compartir su calendario con la cuenta conectada con el permiso «Hacer cambios en eventos». Mientras tanto no recibe reservas.
             </p>
           </div>
+          <div className="agp-bloque">
+            <h3 style={{ marginTop: 0 }}>Sus horas</h3>
+            {c.personas.map((x) => (
+              <div key={x.closer_id}>
+                <strong>{x.nombre}</strong>
+                <Huecos c={c} persona={x} zona={ctx.datos.closers.find((z) => z.id === x.closer_id)?.zona ?? "Europe/Madrid"} />
+              </div>
+            ))}
+          </div>
           {c.calendarios.length > 0 && (
             <div className="agp-bloque agp-envoltura">
               <h3 style={{ marginTop: 0 }}>Calendarios que ve la cuenta conectada</h3>
@@ -491,6 +417,17 @@ function AjustesPanel({ ctx }: { ctx: Contexto }) {
     <div>
       <div className="agp-bloque">
         <div className="agp-campos">
+          <Campo etiqueta="De dónde salen las horas" ayuda="Con el horario del panel escribes las franjas de cada persona en «Equipo». Con eventos del calendario, solo se reserva dentro de los eventos «Libre» que se llamen como pongas aquí.">
+            <select value={a.huecos_por ?? "horario"} onChange={(e) => setA({ ...a, huecos_por: e.target.value as TipoAjustes["huecos_por"] })}>
+              <option value="horario">Del horario del panel</option>
+              <option value="calendario">De eventos de Google Calendar</option>
+            </select>
+          </Campo>
+          {a.huecos_por === "calendario" && (
+            <Campo etiqueta="Nombre del evento que abre horas" ayuda="El que escribes en Google Calendar, marcado como «Libre». Da igual si va en mayúsculas o en minúsculas.">
+              <input value={a.nombre_hueco ?? ""} maxLength={60} onChange={(e) => setA({ ...a, nombre_hueco: e.target.value })} />
+            </Campo>
+          )}
           <Campo etiqueta="Nombre del negocio" ayuda="Para la firma y los correos ({{negocio}}).">
             <input value={a.negocio} onChange={(e) => setA({ ...a, negocio: e.target.value })} />
           </Campo>

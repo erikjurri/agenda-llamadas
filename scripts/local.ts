@@ -29,7 +29,7 @@ if (existsSync(".env")) {
 
 mkdirSync(".local", { recursive: true });
 const pg = new PGlite(".local/datos");
-for (const migracion of ["20261204000000_agenda.sql", "20261206000000_arreglos_revision.sql"]) {
+for (const migracion of ["20261204000000_agenda.sql", "20261206000000_arreglos_revision.sql", "20261222000000_arreglos_diciembre.sql"]) {
   await pg.exec(readFileSync(new URL(`../supabase/migrations/${migracion}`, import.meta.url), "utf8"));
 }
 const rpc = rpcSql((sql, params) => pg.query(sql, params) as Promise<{ rows: Record<string, unknown>[] }>);

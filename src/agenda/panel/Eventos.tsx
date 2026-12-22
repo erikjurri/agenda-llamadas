@@ -1,8 +1,9 @@
 // Los eventos: cada tipo de llamada con su enlace, sus reglas, sus preguntas, sus correos y quién lo atiende.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { componer, DESCRIPCION_PLANTILLAS, type NombrePlantilla, NOMBRES_PLANTILLAS, PLANTILLAS, rellenar, VARIABLES } from "../../../supabase/functions/_compartido/correos.ts";
 import type { PlantillaEditada, Pregunta, TipoPregunta, Ubicacion } from "../../../supabase/functions/_compartido/tipos.ts";
-import { Campo, type Contexto, copiar, type EventoPanel, Marca, SelectorZona, slugDe } from "./comun.tsx";
+import { Campo, type Contexto, copiar, type EventoPanel, Marca, SelectorZona, slugDe, Plegable } from "./comun.tsx";
+import { resumenBasico, resumenCorreos, resumenDespues, resumenFormulario, resumenHoras, resumenPersonas } from "./resumen.ts";
 
 const NOMBRE_PLANTILLA: Record<NombrePlantilla, string> = {
   confirmacion: "Confirmación",
@@ -12,6 +13,7 @@ const NOMBRE_PLANTILLA: Record<NombrePlantilla, string> = {
   cancelacion: "Cancelación",
   no_vino: "No vino",
   aviso_closer: "Aviso de llamada nueva (equipo)",
+  cambio_closer: "Aviso de cambio de hora (equipo)",
   cancelacion_closer: "Aviso de cancelación (equipo)",
 };
 
@@ -88,15 +90,6 @@ export function Eventos({ ctx }: { ctx: Contexto }) {
 }
 
 type Seccion = "basico" | "horas" | "formulario" | "despues" | "personas" | "correos" | "incrustar";
-const SECCIONES: [Seccion, string][] = [
-  ["basico", "Lo básico"],
-  ["horas", "Horas y reglas"],
-  ["formulario", "Formulario"],
-  ["despues", "Al reservar"],
-  ["personas", "Quién lo atiende"],
-  ["correos", "Correos"],
-  ["incrustar", "Ponerlo en tu web"],
-];
 
 /** Un ISO a lo que pide un input datetime-local, en la hora del navegador. */
 const aLocal = (iso: string | null) => {
@@ -106,7 +99,7 @@ const aLocal = (iso: string | null) => {
 };
 
 function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPanel | null; cerrar: () => void }) {
-  const [seccion, setSeccion] = useState<Seccion>("basico");
+  const [abiertos, setAbiertos] = useState<Seccion[]>([]);
   const [e, setE] = useState(() => ({
     id: evento?.id ?? "",
     nombre: evento?.nombre ?? "",
@@ -142,13 +135,39 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
   const [slugTocado, setSlugTocado] = useState(!!evento);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const poner = (cambios: Partial<typeof e>) => setE({ ...e, ...cambios });
+  // Lo último guardado, para saber si queda algo por guardar.
+  const [guardado, setGuardado] = useState(() => JSON.stringify([e, closers]));
+  const [saliendo, setSaliendo] = useState(false);
+  const [yaGuardado, setYaGuardado] = useState(false);
+  const sinGuardar = JSON.stringify([e, closers]) !== guardado;
+  const poner = (cambios: Partial<typeof e>) => {
+    setError(null);
+    setE({ ...e, ...cambios });
+  };
+  const bloque = (cual: Seccion) => ({ abierto: abiertos.includes(cual), alternar: () => setAbiertos((l) => (l.includes(cual) ? l.filter((x) => x !== cual) : [...l, cual])) });
+  const editor = useRef<HTMLDivElement>(null);
+  const [irA, setIrA] = useState<{ campo: string } | null>(null);
+  /** Dice qué falta, abre el bloque donde se arregla y lleva el cursor al campo. */
+  const falta = (cual: Seccion, campo: string, texto: string) => {
+    setError(texto);
+    setAbiertos((l) => (l.includes(cual) ? l : [...l, cual]));
+    setIrA({ campo });
+  };
+  useEffect(() => {
+    if (!irA) return;
+    const campo = editor.current?.querySelector<HTMLElement>(`[data-campo="${irA.campo}"]`);
+    campo?.focus({ preventScroll: true });
+    campo?.scrollIntoView?.({ block: "center" });
+  }, [irA]);
 
   async function guardar() {
-    if (!e.nombre.trim()) return setError("Ponle nombre al evento.");
-    if (!/^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/.test(e.slug)) return setError("El enlace solo puede llevar letras sin tilde, números y guiones.");
-    if (e.preguntas.some((p) => !p.texto.trim())) return setError("Hay una pregunta sin texto.");
-    if (e.preguntas.some((p) => (p.tipo === "una" || p.tipo === "varias") && p.opciones.filter((o) => o.trim()).length < 2)) return setError("Las preguntas de elegir necesitan al menos dos opciones.");
+    setSaliendo(false);
+    if (!e.nombre.trim()) return falta("basico", "nombre", "Ponle nombre al evento.");
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/.test(e.slug)) return falta("basico", "enlace", "El enlace solo puede llevar letras sin tilde, números y guiones.");
+    const sinTexto = e.preguntas.findIndex((p) => !p.texto.trim());
+    if (sinTexto >= 0) return falta("formulario", `pregunta-${sinTexto}`, `La pregunta ${sinTexto + 1} no tiene texto.`);
+    const sinOpciones = e.preguntas.findIndex((p) => (p.tipo === "una" || p.tipo === "varias") && p.opciones.filter((o) => o.trim()).length < 2);
+    if (sinOpciones >= 0) return falta("formulario", `opciones-${sinOpciones}`, "Las preguntas de elegir necesitan al menos dos opciones.");
     setGuardando(true);
     const r = await ctx.api.panel<{ evento: { id: string } }>("evento_guardar", {
       evento: {
@@ -187,40 +206,34 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
     setGuardando(false);
     if (!r.ok) return setError(r.error ?? "No se ha podido guardar.");
     setError(null);
-    if (!e.id && r.evento?.id) poner({ id: r.evento.id });
+    const id = e.id || r.evento?.id || "";
+    if (!e.id) setE({ ...e, id });
+    setGuardado(JSON.stringify([{ ...e, id }, closers]));
+    setYaGuardado(true);
     ctx.avisar(`«${e.nombre}» guardado.`);
     await ctx.recargar();
   }
 
   return (
-    <div>
-      <button className="agp-enlace" onClick={cerrar}>
+    <div ref={editor}>
+      <button className="agp-enlace" onClick={() => (sinGuardar && !saliendo ? setSaliendo(true) : cerrar())}>
         ← Volver a los eventos
       </button>
-      <div className="agp-fila agp-entre" style={{ marginTop: 12 }}>
-        <h2 style={{ margin: 0 }}>{evento ? evento.nombre : "Nuevo evento"}</h2>
-        <button className="agp-boton" onClick={() => void guardar()} disabled={guardando}>
-          {guardando ? "Guardando…" : "Guardar"}
-        </button>
-      </div>
-      {error && (
-        <p className="agp-aviso agp-mal" style={{ marginTop: 12 }}>
-          {error}
-        </p>
-      )}
-      <div className="agp-pestanas" role="tablist">
-        {SECCIONES.map(([k, t]) => (
-          <button key={k} role="tab" aria-selected={seccion === k} onClick={() => setSeccion(k)}>
-            {t}
+      {saliendo && sinGuardar && (
+        <div className="agp-aviso agp-mal agp-fila agp-entre" role="alert" style={{ marginTop: 12 }}>
+          <span>Has cambiado este evento y todavía no lo has guardado.</span>
+          <button className="agp-boton agp-claro" onClick={cerrar}>
+            Salir sin guardar
           </button>
-        ))}
-      </div>
+        </div>
+      )}
+      <h2 style={{ margin: "12px 0 16px" }}>{evento ? evento.nombre : "Nuevo evento"}</h2>
 
-      {seccion === "basico" && (
-        <div className="agp-bloque">
+      <Plegable titulo="Lo básico" resumen={resumenBasico(e)} {...bloque("basico")}>
           <div className="agp-campos">
             <Campo etiqueta="Nombre del evento" ayuda="Sale arriba de la página y en los correos.">
               <input
+                data-campo="nombre"
                 value={e.nombre}
                 maxLength={120}
                 onChange={(x) => poner({ nombre: x.target.value, ...(slugTocado ? {} : { slug: slugDe(x.target.value) }) })}
@@ -229,6 +242,7 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
             </Campo>
             <Campo etiqueta="Enlace" ayuda={`${ctx.urlReservar}/${e.slug || "…"}`}>
               <input
+                data-campo="enlace"
                 value={e.slug}
                 maxLength={60}
                 onChange={(x) => {
@@ -260,11 +274,9 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
           <div style={{ marginTop: 14 }}>
             <Marca etiqueta="Acepta reservas" valor={e.activo} cambiar={(v) => poner({ activo: v })} ayuda="Apagado, la página dice que no acepta reservas ahora mismo." />
           </div>
-        </div>
-      )}
+      </Plegable>
 
-      {seccion === "horas" && (
-        <div className="agp-bloque">
+      <Plegable titulo="Horas y reglas" resumen={resumenHoras(e)} {...bloque("horas")}>
           <div className="agp-campos">
             <Campo etiqueta="Duración (minutos)">
               <input type="number" min={5} max={480} step={5} value={e.minutos} onChange={(x) => poner({ minutos: Number(x.target.value) })} />
@@ -304,14 +316,13 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
             </Campo>
           </div>
           <p className="agp-ayuda" style={{ marginTop: 14 }}>
-            Las horas salen del horario de cada persona (pestaña Equipo) menos lo que ya tiene en su Google Calendar y sus otras llamadas.
+            {ctx.datos.ajustes.huecos_por === "calendario"
+              ? `Se ofrecen las horas que cada persona abre en su Google Calendar con un evento «${ctx.datos.ajustes.nombre_hueco}» marcado como «Libre», menos sus ratos ocupados y sus otras llamadas.`
+              : "Las horas salen del horario de cada persona (pestaña Equipo) menos lo que ya tiene en su Google Calendar y sus otras llamadas."}
           </p>
-        </div>
-      )}
+      </Plegable>
 
-      {seccion === "formulario" && (
-        <>
-          <div className="agp-bloque">
+      <Plegable titulo="Formulario" resumen={resumenFormulario(e)} {...bloque("formulario")}>
             <div className="agp-campos">
               <Campo etiqueta="Dónde es la llamada">
                 <select value={e.ubicacion} onChange={(x) => poner({ ubicacion: x.target.value as Ubicacion })}>
@@ -342,13 +353,10 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
                 ayuda="Si alguien reserva otra hora de este evento con el mismo correo, se cancela la que tenía por venir."
               />
             </div>
-          </div>
           <EditorPreguntas preguntas={e.preguntas} cambiar={(p) => poner({ preguntas: p })} />
-        </>
-      )}
+      </Plegable>
 
-      {seccion === "despues" && (
-        <div className="agp-bloque">
+      <Plegable titulo="Al reservar" resumen={resumenDespues(e)} {...bloque("despues")}>
           <div className="agp-campos">
             <Campo etiqueta="Texto de la confirmación" ayuda="Debajo de «Llamada confirmada»: qué preparar, qué tener a mano." ancho>
               <textarea rows={4} maxLength={2000} value={e.confirmacion} onChange={(x) => poner({ confirmacion: x.target.value })} />
@@ -368,11 +376,9 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
               ayuda="Le llega la invitación de Google Calendar (con el Meet) y los avisos de cambios. Apagado, solo le llegan los correos de la agenda."
             />
           </div>
-        </div>
-      )}
+      </Plegable>
 
-      {seccion === "personas" && (
-        <div className="agp-bloque">
+      <Plegable titulo="Quién lo atiende" resumen={resumenPersonas(ctx.datos.closers.filter((c) => closers.includes(c.id)))} {...bloque("personas")}>
           <p className="agp-ayuda">Las reservas de este evento se reparten entre estas personas. Cada una pone su horario en la pestaña Equipo.</p>
           {ctx.datos.closers.length === 0 && <p>Todavía no hay nadie en el equipo: añade a alguien en la pestaña Equipo.</p>}
           {ctx.datos.closers.map((c) => (
@@ -387,12 +393,23 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
               cambiar={(v) => setClosers(v ? [...closers, c.id] : closers.filter((x) => x !== c.id))}
             />
           ))}
-        </div>
-      )}
+      </Plegable>
 
-      {seccion === "correos" && <EditorCorreos ctx={ctx} e={e} cambiar={(correos) => poner({ correos })} />}
+      <Plegable titulo="Correos" resumen={resumenCorreos(e.correos)} {...bloque("correos")}>
+        <EditorCorreos ctx={ctx} e={e} cambiar={(correos) => poner({ correos })} />
+      </Plegable>
+      <Plegable titulo="Ponerlo en tu web" resumen={`${ctx.urlReservar}/${e.slug || "…"}`} {...bloque("incrustar")}>
+        <Incrustar ctx={ctx} slug={e.slug} guardado={!!e.id} />
+      </Plegable>
 
-      {seccion === "incrustar" && <Incrustar ctx={ctx} slug={e.slug} guardado={!!e.id} />}
+      <div className="agp-guardar">
+        <span role="status" className={error ? "agp-estado agp-mal" : "agp-sub"}>
+          {error ?? (sinGuardar ? "Tienes cambios por guardar" : yaGuardado ? "Cambios guardados" : e.id ? "Sin cambios por guardar" : "Todavía no lo has creado")}
+        </span>
+        <button className="agp-boton" onClick={() => void guardar()} disabled={guardando || (!!e.id && !sinGuardar)}>
+          {guardando ? "Guardando…" : "Guardar"}
+        </button>
+      </div>
     </div>
   );
 }
@@ -414,14 +431,14 @@ function EditorPreguntas(p: { preguntas: Pregunta[]; cambiar: (p: Pregunta[]) =>
   };
   const nueva = (): Pregunta => ({ id: `p${Date.now().toString(36)}`, texto: "", tipo: "corta", opciones: [], otro: false, obligatoria: true });
   return (
-    <div className="agp-bloque">
-      <h3 style={{ marginTop: 0 }}>Preguntas</h3>
+    <div className="agp-preguntas">
+      <h3>Preguntas</h3>
       <p className="agp-ayuda">Después del nombre, el correo y el teléfono. Las respuestas van al evento de Google, a la ficha de la reserva y a los correos ({"{{respuestas}}"}).</p>
       {p.preguntas.map((q, i) => (
         <div className="agp-pregunta" key={q.id}>
           <div className="agp-campos">
             <Campo etiqueta={`Pregunta ${i + 1}`} ancho>
-              <input value={q.texto} maxLength={300} onChange={(x) => poner(i, { texto: x.target.value })} placeholder="¿Qué quieres resolver en la llamada?" />
+              <input data-campo={`pregunta-${i}`} value={q.texto} maxLength={300} onChange={(x) => poner(i, { texto: x.target.value })} placeholder="¿Qué quieres resolver en la llamada?" />
             </Campo>
             <Campo etiqueta="Tipo">
               <select value={q.tipo} onChange={(x) => poner(i, { tipo: x.target.value as TipoPregunta, opciones: x.target.value === "corta" || x.target.value === "larga" ? [] : q.opciones.length ? q.opciones : ["", ""] })}>
@@ -437,7 +454,7 @@ function EditorPreguntas(p: { preguntas: Pregunta[]; cambiar: (p: Pregunta[]) =>
             </Campo>
             {(q.tipo === "una" || q.tipo === "varias") && (
               <Campo etiqueta="Opciones" ayuda="Una por línea." ancho>
-                <textarea rows={Math.max(3, q.opciones.length)} value={q.opciones.join("\n")} onChange={(x) => poner(i, { opciones: x.target.value.split("\n") })} />
+                <textarea data-campo={`opciones-${i}`} rows={Math.max(3, q.opciones.length)} value={q.opciones.join("\n")} onChange={(x) => poner(i, { opciones: x.target.value.split("\n") })} />
               </Campo>
             )}
           </div>
@@ -564,6 +581,7 @@ function variablesDeEjemplo(ctx: Contexto, e: { slug: string; nombre: string; an
     cuando: "jueves 10 de diciembre, de 18:00 a 18:45 (hora de España)",
     fecha_closer: "jueves 10 de diciembre",
     hora_closer: "18:00",
+    antes_closer: "miércoles 9 de diciembre, de 17:00 a 17:45 (hora de España)",
     cuando_closer: "jueves 10 de diciembre, de 18:00 a 18:45 (hora de España)",
     lugar: `Entra a la hora de la llamada desde este enlace:\n${meet}`,
     lugar_closer: `Enlace de la videollamada: ${meet}`,
@@ -572,7 +590,7 @@ function variablesDeEjemplo(ctx: Contexto, e: { slug: string; nombre: string; an
     enlace_reservar: `${ctx.urlReservar}/${e.slug || "llamada"}`,
     enlace_google_calendar: "https://calendar.google.com/calendar/render?action=TEMPLATE",
     enlace_ics: "https://tu-proyecto.supabase.co/functions/v1/agenda/ics?r=EJEMPLO",
-    respuestas: e.preguntas.map((q) => `${q.texto} (su respuesta)`).join("\n"),
+    respuestas: e.preguntas.map((q) => `${q.texto}\n(su respuesta)`).join("\n\n"),
     motivo: "Me ha surgido un viaje.",
     firma: rellenar(ctx.datos.ajustes.firma ?? "", { negocio: ctx.datos.ajustes.negocio }),
   };

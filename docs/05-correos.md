@@ -1,6 +1,6 @@
 # 5. Correos
 
-La agenda manda ocho correos. Cada evento puede cambiar el asunto y el texto de cada uno, o apagarlo, desde Panel › Eventos › el evento › **Correos**, con vista previa.
+La agenda manda nueve correos. Cada evento puede cambiar el asunto y el texto de cada uno, o apagarlo, desde Panel › Eventos › el evento › **Correos**, con vista previa.
 
 ## Cuáles salen y cuándo
 
@@ -13,6 +13,7 @@ La agenda manda ocho correos. Cada evento puede cambiar el asunto y el texto de 
 | `cancelacion` | Quien reserva | Al cancelar la llamada, la cancele quien la cancele. Lleva el enlace para reservar otra hora. |
 | `no_vino` | Quien reserva | 30 minutos después de marcar «No vino» en el panel, si no ha reservado otra llamada de ese evento. |
 | `aviso_closer` | La persona del equipo | Cuando le toca una llamada nueva: nombre, correo, teléfono, respuestas y el enlace. |
+| `cambio_closer` | La persona del equipo | Cuando una llamada suya cambia de hora y la sigue atendiendo. Lleva la hora de antes (`{{antes_closer}}`) y la nueva. |
 | `cancelacion_closer` | La persona del equipo | Cuando se cancela una llamada suya o se pasa a otra persona, con el motivo. |
 
 La persona del equipo deja de recibir los suyos si en Panel › Equipo se le quita «Recibe un correo con cada llamada».
@@ -25,7 +26,8 @@ Cada correo se comprueba justo antes de enviarlo, con la reserva como está en e
 
 - Los recordatorios y la confirmación de una llamada cancelada, o que cambió de hora después de programarlos, no salen. Los de la hora nueva sí.
 - El aviso a la persona del equipo no sale si la llamada pasó a otra persona antes de enviarlo.
-- «No vino» no sale si esa persona ya reservó otra llamada del mismo evento, o si alguien quitó la marca.
+- «No vino» no sale si esa persona ya reservó otra llamada del mismo evento, si la llamada se canceló o cambió de hora, o si alguien quitó la marca.
+- El enlace del primer correo lleva siempre a la llamada que está en pie, aunque después haya cambiado de hora o haya reservado otra.
 - Un correo de una plantilla apagada en ese evento no sale.
 
 En la lista de correos de la base quedan como «saltado», con el motivo.
@@ -124,7 +126,7 @@ Los correos no se envían al reservar: se guardan en `agenda_correos` con su hor
 
 Un error del proveedor (demasiados envíos, el servicio caído) se reintenta hasta 5 veces, cada vez más tarde: 1, 4, 9 y 16 minutos. El tope de envíos de una cuenta de Gmail entra aquí, aunque Gmail lo conteste con un 403. Un error del propio correo (dirección que no existe, remitente sin verificar, permiso que falta: 400, 401, 403, 404 o 422) no se reintenta. Un correo que se queda «enviando» más de 10 minutos (la función se cortó a medias) se vuelve a tomar. A Resend se le pasa la clave del correo como `Idempotency-Key`, así un reintento nunca manda dos. Gmail y Brevo no tienen esa clave: si el correo sale y la respuesta se pierde por el camino, el reintento lo manda otra vez (pasa muy pocas veces).
 
-Para ponerla en marcha, `supabase/cron.sql` una vez, con tu proyecto y tu `AGENDA_CRON_CLAVE` ([02-instalar.md](02-instalar.md)). Para ver cómo va:
+Para ponerla en marcha, ejecuta `supabase/cron.sql` una vez, con `TU-PROYECTO` cambiado por el tuyo ([02-instalar.md](02-instalar.md)). La clave no se copia: la creó la base y pg_cron la lee de ahí en cada vuelta. La misma pasada reintenta los eventos de Google que no se pudieron borrar y termina las reservas que se quedaron a medias. Para ver cómo va:
 
 ```sql
 select estado, count(*) from agenda_correos group by estado;

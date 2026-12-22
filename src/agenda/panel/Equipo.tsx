@@ -1,8 +1,10 @@
 // Las personas que atienden llamadas (closers, setters, terapeutas…), su horario y quién entra al panel.
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Franja } from "../../../supabase/functions/_compartido/disponibilidad.ts";
+import type { Comprobacion } from "../../../supabase/functions/_compartido/reservar.ts";
 import { minutosDe } from "../../../supabase/functions/_compartido/tiempo.ts";
 import { Campo, type CloserPanel, type Contexto, Marca, SelectorZona, type Horario } from "./comun.tsx";
+import { Huecos } from "./Huecos.tsx";
 
 const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
 
@@ -186,8 +188,13 @@ function EditorCloser({ ctx, closer, cerrar }: { ctx: Contexto; closer: CloserPa
   const [eventos, setEventos] = useState<string[]>(closer?.eventos ?? ctx.datos.eventos.map((e) => e.id));
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Lo que había al abrir: para saber si queda algo por guardar y avisar antes de salir.
+  const [inicial] = useState(() => JSON.stringify([c, horario, eventos]));
+  const [saliendo, setSaliendo] = useState(false);
+  const sinGuardar = JSON.stringify([c, horario, eventos]) !== inicial;
 
   async function guardar() {
+    setSaliendo(false);
     if (!c.nombre.trim()) return setError("Escribe su nombre.");
     if (!horarioValido(horario)) return setError("Revisa el horario: hay franjas que se pisan o acaban antes de empezar.");
     setGuardando(true);
@@ -227,11 +234,18 @@ function EditorCloser({ ctx, closer, cerrar }: { ctx: Contexto; closer: CloserPa
 
   return (
     <div>
-      <button className="agp-enlace" onClick={cerrar}>
+      <button className="agp-enlace" onClick={() => (sinGuardar && !saliendo ? setSaliendo(true) : cerrar())}>
         ← Volver al equipo
       </button>
+      {saliendo && sinGuardar && (
+        <div className="agp-aviso agp-mal agp-fila agp-entre" role="alert" style={{ marginTop: 12 }}>
+          <span>Has cambiado esta ficha y todavía no la has guardado.</span>
+          <button className="agp-boton agp-claro" onClick={cerrar}>
+            Salir sin guardar
+          </button>
+        </div>
+      )}
       <h2 style={{ marginTop: 12 }}>{closer ? closer.nombre : "Nueva persona"}</h2>
-      {error && <p className="agp-aviso agp-mal">{error}</p>}
       <div className="agp-bloque">
         <div className="agp-campos">
           <Campo etiqueta="Nombre">
@@ -294,15 +308,20 @@ function EditorCloser({ ctx, closer, cerrar }: { ctx: Contexto; closer: CloserPa
         ))}
       </div>
 
-      <div className="agp-fila agp-entre">
-        <button className="agp-boton" onClick={() => void guardar()} disabled={guardando}>
-          {guardando ? "Guardando…" : "Guardar"}
-        </button>
-        {closer && (
+      {closer && (
+        <p>
           <button className="agp-boton agp-peligro" onClick={() => void borrar()}>
             Quitar del equipo
           </button>
-        )}
+        </p>
+      )}
+      <div className="agp-guardar">
+        <span role="status" className={error ? "agp-estado agp-mal" : "agp-sub"}>
+          {error ?? (sinGuardar ? "Tienes cambios por guardar" : closer ? "Sin cambios por guardar" : "Todavía no la has guardado")}
+        </span>
+        <button className="agp-boton" onClick={() => void guardar()} disabled={guardando || (!!closer && !sinGuardar)}>
+          {guardando ? "Guardando…" : "Guardar"}
+        </button>
       </div>
     </div>
   );
@@ -358,6 +377,18 @@ export function MisHoras({ ctx }: { ctx: Contexto }) {
   const [horario, setHorario] = useState<Horario>(horarioDe(yo));
   const [zona, setZona] = useState(yo?.zona ?? "Europe/Madrid");
   const [guardando, setGuardando] = useState(false);
+  const [guardado, setGuardado] = useState(() => JSON.stringify([horarioDe(yo), yo?.zona ?? "Europe/Madrid"]));
+  const sinGuardar = JSON.stringify([horario, zona]) !== guardado;
+  // Qué horas tiene abiertas en su calendario y qué eventos se las tapan.
+  const [comprobacion, setComprobacion] = useState<Comprobacion | null>(null);
+  const comprobar = useCallback(async () => {
+    const r = await ctx.api.panel<Comprobacion>("calendarios");
+    if (r.ok && Array.isArray(r.personas)) setComprobacion(r);
+  }, [ctx.api]);
+  useEffect(() => {
+    if (yo) void comprobar();
+  }, [comprobar, !!yo]);
+  const mia = comprobacion?.personas.find((x) => x.closer_id === yo?.id);
   if (!yo) return <p className="agp-aviso agp-mal">Tu correo no coincide con el de ninguna persona del equipo. Pide a una persona admin que lo ponga en tu ficha.</p>;
   async function guardar() {
     if (!horarioValido(horario)) return ctx.avisar("Revisa el horario: hay franjas que se pisan o acaban antes de empezar.", true);
@@ -366,7 +397,9 @@ export function MisHoras({ ctx }: { ctx: Contexto }) {
     setGuardando(false);
     if (!r.ok) return ctx.avisar(r.error ?? "No se ha podido guardar.", true);
     ctx.avisar("Horario guardado. Las horas nuevas salen ya en la página de reservar.");
+    setGuardado(JSON.stringify([horario, zona]));
     await ctx.recargar();
+    await comprobar();
   }
   return (
     <div>
@@ -378,9 +411,21 @@ export function MisHoras({ ctx }: { ctx: Contexto }) {
       <div className="agp-bloque">
         <EditorHorario horario={horario} cambiar={setHorario} />
       </div>
-      <button className="agp-boton" onClick={() => void guardar()} disabled={guardando}>
-        {guardando ? "Guardando…" : "Guardar mi horario"}
-      </button>
+      {comprobacion && mia && (
+        <div className="agp-bloque">
+          <h3 style={{ marginTop: 0 }}>Tus horas en el calendario</h3>
+          {!mia.ok && mia.error && <p className="agp-aviso agp-mal">{mia.error}</p>}
+          <Huecos c={comprobacion} persona={mia} zona={yo.zona} />
+        </div>
+      )}
+      <div className="agp-guardar">
+        <span role="status" className="agp-sub">
+          {sinGuardar ? "Tienes cambios por guardar" : "Sin cambios por guardar"}
+        </span>
+        <button className="agp-boton" onClick={() => void guardar()} disabled={guardando || !sinGuardar}>
+          {guardando ? "Guardando…" : "Guardar mi horario"}
+        </button>
+      </div>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 // Añadir la llamada a un calendario: el archivo .ics (Apple, Outlook y cualquier otro) y los enlaces de Google
 // Calendar y de Outlook. Y la línea «Tu llamada: …» en la zona de quien reserva.
 import { lugarDeZona } from "./paises.ts";
-import { fechaEn, horaEn } from "./tiempo.ts";
+import { fechaEn, horaLocal } from "./tiempo.ts";
 
 /** Un texto de .ics (RFC 5545): barra, punto y coma, coma y saltos de línea, escapados. */
 const textoDeIcs = (t: string) => t.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
@@ -88,11 +88,11 @@ export function enlacesCalendario(e: { titulo: string; inicio: string | Date; fi
   };
 }
 
-/** «jueves 4 de diciembre, de 18:00 a 18:45 (hora de España)», en la zona en la que reservó. */
+/** «jueves 4 de diciembre, de 18:00 a 18:45 (hora de España)» o «…, de 1 pm a 1:45 pm (hora de Colombia)», en la zona en la que reservó. */
 export function cuandoEn(inicio: string | Date, fin: string | Date, zona: string): string {
-  return `${fechaEn(inicio, zona)}, de ${horaEn(inicio, zona)} a ${horaEn(fin, zona)} (hora de ${lugarDeZona(zona)})`;
+  return `${fechaEn(inicio, zona)}, de ${horaLocal(inicio, zona)} a ${horaLocal(fin, zona)} (hora de ${lugarDeZona(zona)})`;
 }
 
-/** «Tu llamada: jueves 4 de diciembre, de 18:00 a 18:45 (hora de Colombia)»: la primera línea del evento de Google,
+/** «Tu llamada: jueves 4 de diciembre, de 1 pm a 1:45 pm (hora de Colombia)»: la primera línea del evento de Google,
  * porque Google enseña la hora en la zona de quien organiza. */
 export const lineaTuLlamada = (inicio: string | Date, fin: string | Date, zona: string): string => `Tu llamada: ${cuandoEn(inicio, fin, zona)}`;

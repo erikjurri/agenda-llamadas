@@ -6,6 +6,8 @@
 //   · OAuth propio: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET y GOOGLE_REFRESH_TOKEN (npm run token-google lo saca).
 //   · La pasarela de conectores de Lovable: LOVABLE_API_KEY y GOOGLE_CALENDAR_API_KEY (proyectos de Lovable Cloud).
 
+import { type EventoHueco, parecidoAlHueco } from "./huecos.ts";
+
 export type EntradaLista = { id: string; summary?: string; primary?: boolean; accessRole?: string };
 
 export class ErrorGoogle extends Error {
@@ -36,11 +38,23 @@ export type EventoNuevo = {
   peticion: string;
 };
 
+export type HuecosLeidos = { eventos: EventoHueco[]; error: string | null; pasajero: boolean };
+
 export interface GoogleCalendar {
   /** Los calendarios de la cuenta conectada. */
   lista(): Promise<EntradaLista[]>;
   /** Lo ocupado de cada calendario entre dos momentos. Un calendario que no se puede leer trae `error`. */
   ocupado(ids: string[], desde: Date, hasta: Date): Promise<Map<string, { tramos: { inicio: number; fin: number }[]; error: string | null }>>;
+  /**
+   * Los eventos de cada calendario que se llaman, o casi, como el hueco (`nombre`). De los demás no vuelve nada. Un
+   * calendario que no se puede leer trae `error`; `pasajero` dice si es un fallo de Google que se arregla solo.
+   */
+  huecos(ids: string[], desde: Date, hasta: Date, nombre: string): Promise<Map<string, HuecosLeidos>>;
+  /**
+   * Todos los eventos de un calendario entre dos momentos, solo con lo que hace falta para saber por qué un hueco sale
+   * ocupado. Lo usa la comprobación con la clave de la cola; el Google de mentira de las pruebas no lo tiene.
+   */
+  eventosEntre?(id: string, desde: Date, hasta: Date): Promise<{ titulo: string; libre: boolean; tipo: string; estado: string; inicio: string; fin: string }[]>;
   /** Crea el evento (con su Google Meet si se pide) y la invitación. */
   crearEvento(calendario: string, e: EventoNuevo): Promise<{ id: string; meet_url: string | null }>;
   /** Borra el evento. Google avisa a los invitados salvo con `avisar` en false. */
@@ -244,6 +258,70 @@ export function googleCalendar(
       return salida;
     },
 
+    async eventosEntre(id, desde, hasta) {
+      type Item = { status?: string; summary?: string; transparency?: string; eventType?: string; start?: { date?: string; dateTime?: string }; end?: { date?: string; dateTime?: string } };
+      const campos = "items(status,summary,transparency,eventType,start(date,dateTime),end(date,dateTime))";
+      const r = await llamar<{ items?: Item[] }>(
+        "GET",
+        `/calendars/${enc(id)}/events?singleEvents=true&orderBy=startTime&maxResults=50&timeMin=${enc(desde.toISOString())}&timeMax=${enc(hasta.toISOString())}&fields=${enc(campos)}`,
+      );
+      return (r?.items ?? []).map((e) => ({
+        titulo: (e.summary ?? "").trim().slice(0, 80),
+        libre: e.transparency === "transparent",
+        tipo: e.eventType ?? "default",
+        estado: e.status ?? "",
+        inicio: e.start?.dateTime ?? e.start?.date ?? "",
+        fin: e.end?.dateTime ?? e.end?.date ?? "",
+      }));
+    },
+
+    async huecos(ids, desde, hasta, nombre) {
+      // freeBusy no vale aquí: no devuelve los eventos «Libre» ni cómo se llaman. Se leen los eventos, uno a uno y con los que
+      // se repiten ya desplegados. Sin el parámetro `q`, porque el buscador de Google tarda en enterarse de un cambio.
+      type Momento = { date?: string; dateTime?: string };
+      type Item = { status?: string; summary?: string; transparency?: string; start?: Momento; end?: Momento; attendees?: { self?: boolean; responseStatus?: string }[] };
+      const campos = "nextPageToken,items(status,summary,transparency,start(date,dateTime),end(date,dateTime),attendees(self,responseStatus))";
+      const leer = async (id: string): Promise<HuecosLeidos> => {
+        const eventos: EventoHueco[] = [];
+        let pagina: string | undefined;
+        try {
+          for (let i = 0; i < 20; i++) {
+            const r = await llamar<{ items?: Item[]; nextPageToken?: string }>(
+              "GET",
+              `/calendars/${enc(id)}/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin=${enc(desde.toISOString())}&timeMax=${enc(hasta.toISOString())}&fields=${enc(campos)}${pagina ? `&pageToken=${enc(pagina)}` : ""}`,
+            );
+            for (const e of r?.items ?? []) {
+              const parecido = parecidoAlHueco(e.summary, nombre);
+              if (!parecido || e.status === "cancelled") continue;
+              // Una invitación que rechazó no es un hueco suyo.
+              if (e.attendees?.some((a) => a.self && a.responseStatus === "declined")) continue;
+              // Un nombre que solo se parece y con gente invitada es una llamada, no un hueco mal escrito.
+              if (parecido === "parecido" && e.attendees?.some((a) => !a.self)) continue;
+              const todo_el_dia = !e.start?.dateTime;
+              const inicio = Date.parse(e.start?.dateTime ?? e.start?.date ?? "");
+              const fin = Date.parse(e.end?.dateTime ?? e.end?.date ?? "");
+              if (Number.isNaN(inicio) || Number.isNaN(fin)) continue;
+              eventos.push({ inicio, fin, titulo: (e.summary ?? "").trim().slice(0, 120), nombre: parecido, libre: e.transparency === "transparent", todo_el_dia });
+            }
+            pagina = r?.nextPageToken;
+            if (!pagina) break;
+          }
+          return { eventos, error: null, pasajero: false };
+        } catch (e) {
+          return { eventos: [], error: e instanceof Error ? e.message : String(e), pasajero: reintentable(e) };
+        }
+      };
+      const unicos = [...new Set(ids)];
+      const salida = new Map<string, HuecosLeidos>();
+      // De cinco en cinco, para no llenar a Google de peticiones a la vez con un equipo grande.
+      for (let i = 0; i < unicos.length; i += 5) {
+        const grupo = unicos.slice(i, i + 5);
+        const leidos = await Promise.all(grupo.map(leer));
+        grupo.forEach((id, k) => salida.set(id, leidos[k]!));
+      }
+      return salida;
+    },
+
     async crearEvento(calendario, e) {
       const id = idEvento(e.peticion);
       const cuerpo = {
@@ -257,6 +335,8 @@ export function googleCalendar(
         attendees: e.invitado ? [{ email: e.invitado.email, displayName: e.invitado.nombre, optional: false, responseStatus: "needsAction" }] : [],
         ...(e.meet ? { conferenceData: { createRequest: { requestId: e.peticion, conferenceSolutionKey: { type: "hangoutsMeet" } } } } : {}),
         reminders: { useDefault: true },
+        // «Ocupado»: así esta hora deja de estar libre para todo lo que lea ese calendario.
+        transparency: "opaque",
         guestsCanModify: false,
         guestsCanInviteOthers: false,
       };
@@ -273,6 +353,8 @@ export function googleCalendar(
         } catch {
           throw error;
         }
+        // Ese id es de un evento que se borró: Google lo recuerda como cancelado y no deja volver a usarlo.
+        if (creado.status === "cancelled") throw error;
       }
       let enlace = e.meet ? meetDe(creado) : null;
       if (e.meet && !enlace) {

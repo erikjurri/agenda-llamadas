@@ -187,7 +187,7 @@ describe("revisión", () => {
     const buzon = new Buzon();
     await enviarCorreos(ctx.deps, buzon);
     const aviso = buzon.enviados.find((e) => e.asunto.startsWith("Llamada cancelada"));
-    expect(aviso?.texto).toContain("El evento ya no está en tu calendario.");
+    expect(aviso?.texto).toContain("La llamada ya no está en tu calendario.");
   });
 
   it("F9: reasignar una llamada que ya pasó no la deja «asignando»", async () => {

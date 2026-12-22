@@ -1,5 +1,5 @@
 // Piezas que comparten las pantallas del panel.
-import type { ReactNode } from "react";
+import { type ReactNode, useId, useMemo } from "react";
 import type { Franja } from "../../../supabase/functions/_compartido/disponibilidad.ts";
 import { lugarDeZona, PAISES } from "../../../supabase/functions/_compartido/paises.ts";
 import type { Ajustes, CloserConHorario, Evento } from "../../../supabase/functions/_compartido/tipos.ts";
@@ -51,25 +51,56 @@ export function Marca(p: { etiqueta: ReactNode; valor: boolean; cambiar: (v: boo
   );
 }
 
-/** Las zonas horarias para los selectores: las de los países de la lista y, si el navegador las da, todas. */
-export function zonas(): { zona: string; nombre: string }[] {
-  const todas = new Set<string>(PAISES.map((p) => p.zona));
+/** Un bloque que se abre y se cierra: plegado enseña su título y el resumen de lo que lleva dentro. */
+export function Plegable(p: { titulo: string; resumen: string; abierto: boolean; alternar: () => void; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section className="agp-bloque agp-plegable">
+      <h3>
+        <button type="button" aria-expanded={p.abierto} aria-controls={id} onClick={p.alternar}>
+          <span>
+            {p.titulo}
+            <small>{p.resumen}</small>
+          </span>
+          <i aria-hidden="true" />
+        </button>
+      </h3>
+      <div id={id} className="agp-dentro" hidden={!p.abierto}>
+        {p.abierto && p.children}
+      </div>
+    </section>
+  );
+}
+
+/** Las zonas para elegir: primero los países por su nombre, y después todas las ciudades. */
+export function zonas(): { paises: { zona: string; nombre: string }[]; ciudades: { zona: string; nombre: string }[] } {
+  const paises = new Map<string, string>();
+  for (const p of PAISES) if (!paises.has(p.zona)) paises.set(p.zona, p.codigo === "US" ? `${p.nombre} (Nueva York)` : p.codigo === "CA" ? `${p.nombre} (Toronto)` : p.nombre);
+  const todas = new Set<string>(PAISES.flatMap((p) => [p.zona, ...(p.otras ?? [])]));
   try {
     for (const z of (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? []) todas.add(z);
   } catch {
     /* navegadores antiguos: solo las de la lista */
   }
-  return [...todas].map((zona) => ({ zona, nombre: `${lugarDeZona(zona)} · ${zona}` })).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  const porNombre = (a: { nombre: string }, b: { nombre: string }) => a.nombre.localeCompare(b.nombre, "es");
+  return {
+    paises: [...paises].map(([zona, nombre]) => ({ zona, nombre })).sort(porNombre),
+    ciudades: [...todas].filter((z) => !paises.has(z)).map((zona) => ({ zona, nombre: lugarDeZona(zona) })).sort(porNombre),
+  };
 }
 
-export function SelectorZona(p: { valor: string; cambiar: (z: string) => void }) {
+export function SelectorZona(p: { valor: string; cambiar: (z: string) => void; apagado?: boolean }) {
+  const { paises, ciudades } = useMemo(zonas, []);
+  const opciones = (lista: { zona: string; nombre: string }[]) =>
+    lista.map((z) => (
+      <option key={z.zona} value={z.zona}>
+        {z.nombre}
+      </option>
+    ));
   return (
-    <select value={p.valor} onChange={(e) => p.cambiar(e.target.value)}>
-      {zonas().map((z) => (
-        <option key={z.zona} value={z.zona}>
-          {z.nombre}
-        </option>
-      ))}
+    <select value={p.valor} disabled={p.apagado} onChange={(e) => p.cambiar(e.target.value)}>
+      <optgroup label="Países">{opciones(paises)}</optgroup>
+      <optgroup label="Otras ciudades">{opciones(ciudades)}</optgroup>
     </select>
   );
 }

@@ -92,6 +92,9 @@ export type CorreoTomado = {
   otra_futura: boolean;
 };
 
+/** Un evento de Google que ya no hace falta y no se pudo borrar: la cola lo vuelve a intentar. */
+export type EventoSobrante = { calendario: string; evento_google: string; avisar: boolean; reserva_id: string; inicio: string };
+
 /** Las funciones de la base que usan la reserva, la gestión y los correos. */
 export function baseAgenda(rpc: Rpc) {
   return {
@@ -113,6 +116,19 @@ export function baseAgenda(rpc: Rpc) {
     /** Cancela las otras reservas por venir de esa persona en ese evento y devuelve sus eventos de Google para borrarlos. */
     async liberarOtras(evento_id: string, email: string, nueva: string): Promise<Pick<Reserva, "id" | "google_calendario" | "google_evento_id" | "closer_id" | "inicio">[]> {
       return ((await rpc("agenda_liberar_otras", { evento_id, email, nueva })) ?? []) as Pick<Reserva, "id" | "google_calendario" | "google_evento_id" | "closer_id" | "inicio">[];
+    },
+    async apuntarSobrante(e: EventoSobrante): Promise<void> {
+      await rpc("agenda_evento_sobrante_apuntar", e);
+    },
+    async sobranteBorrado(calendario: string, evento_google: string): Promise<void> {
+      await rpc("agenda_evento_sobrante_borrado", { calendario, evento_google });
+    },
+    async tomarSobrantes(limite: number): Promise<EventoSobrante[]> {
+      return ((await rpc("agenda_eventos_sobrantes_tomar", { limite })) ?? []) as EventoSobrante[];
+    },
+    /** Las reservas que el servidor no llegó a terminar. `sin_correos`: todavía no se le ha programado la confirmación. */
+    async tomarAMedias(limite: number): Promise<(ReservaConContexto & { sin_correos: boolean })[]> {
+      return ((await rpc("agenda_reservas_a_medias", { limite })) ?? []) as (ReservaConContexto & { sin_correos: boolean })[];
     },
     /** Suma uno a un contador (o solo lo lee) y devuelve cuántos lleva en su ventana. */
     async contador(clave: string, segundos: number, sumar = true): Promise<number> {

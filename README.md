@@ -7,8 +7,10 @@ Una agenda para reservar llamadas dentro de tu web, como Calendly, gratis y cone
 - **Varios eventos**, cada uno con su enlace (`/reservar/diagnostico`, `/reservar/mentoria`), su duración, sus horas, sus preguntas, sus correos y su color.
 - **Varias personas por evento.** Cada persona pone su horario en su zona horaria. Una hora se ofrece si al menos una está libre, y cada llamada va a una de las libres, al azar o a quien menos tiene.
 - **Google Calendar.** Lee lo que cada persona tiene ocupado, crea el evento con su sala de Google Meet en el calendario de quien atiende la llamada e invita a quien reserva. Si la llamada cambia de hora, el evento se mueve y conserva el Meet.
-- **Ocho correos con plantilla editable** en cada evento: confirmación, cambio de hora, recordatorios de 24 horas y de 1 hora, cancelación, «no vino», y el aviso y la cancelación a la persona del equipo.
+- **Nueve correos con plantilla editable** en cada evento: confirmación, cambio de hora, recordatorios de 24 horas y de 1 hora, cancelación, «no vino», y los avisos de llamada nueva, de cambio de hora y de cancelación a la persona del equipo.
 - **Cambiar y cancelar sin cuenta**, desde el enlace del correo.
+- **Horas desde tu calendario**, si lo prefieres al horario del panel: un ajuste, apagado de serie, para reservar solo dentro de los eventos «Libre» con el nombre que elijas.
+- **Si algo falla a mitad**, la agenda reintenta: el envío del formulario, los eventos de Google por borrar y las reservas que se quedaron sin terminar.
 - **En la zona horaria de quien reserva**, detectada por el navegador y con selector. Las horas de noche y de madrugada se ven a simple vista.
 - **Preguntas** de cuatro tipos (corta, párrafo, elegir una, marcar varias), con «Otro» y obligatorias.
 - **Panel del equipo**: reservas en directo, asignar a otra persona, cambiar de hora, cancelar, marcar «Vino» o «No vino», eventos, equipo con horarios, comprobación de los calendarios, correos y ajustes. Dos papeles: admin y closer (solo sus llamadas y su horario).
@@ -71,7 +73,7 @@ src/app/                     la web de ejemplo
 public/agenda-incrustar.js   para meter la agenda en otras webs
 scripts/local.ts             la agenda entera en tu ordenador (PGlite)
 scripts/token-google.mjs     saca el permiso de Google Calendar
-pruebas/                     65 pruebas contra Postgres (PGlite)
+pruebas/                     202 pruebas, contra Postgres (PGlite) las del servidor
 ```
 
 ## Pruebas
@@ -80,6 +82,8 @@ pruebas/                     65 pruebas contra Postgres (PGlite)
 npm test           # las pruebas
 npm run comprobar  # tipos, pruebas y compilación
 ```
+
+Los cambios de cada versión y cómo actualizar, en [CAMBIOS.md](CAMBIOS.md).
 
 Cubren las horas (zonas horarias, cambios de hora, franjas que cruzan la medianoche, márgenes, máximos), el reparto, reservar, cambiar y cancelar, Google que falla, la carga (50 personas a la misma hora, 200 a la vez, el mismo envío 20 veces), la API con sus topes y permisos, y la cola de correos con sus reintentos.
 

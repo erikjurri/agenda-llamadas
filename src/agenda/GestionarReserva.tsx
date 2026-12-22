@@ -2,7 +2,7 @@
 //   <GestionarReserva api={api} token={token} pulso={{ supabase }} />
 import { useCallback, useEffect, useState } from "react";
 import { lugarDeZona } from "../../supabase/functions/_compartido/paises.ts";
-import { fechaEn, horaEn } from "../../supabase/functions/_compartido/tiempo.ts";
+import { fechaEn, horaLocal } from "../../supabase/functions/_compartido/tiempo.ts";
 import { LIMITES } from "../../supabase/functions/_compartido/validar.ts";
 import type { AgendaApi, Gestion } from "./api.ts";
 import type { FuentePulso } from "./pulso.ts";
@@ -102,13 +102,13 @@ export function GestionarReserva(p: PropsGestionar) {
             </p>
           )}
           <p className="ag-cuando">
-            <strong>{fechaEn(g.inicio, zona)}</strong>, de {horaEn(g.inicio, zona)} a {horaEn(g.fin, zona)} (hora de {lugarDeZona(zona)})
+            <strong>{fechaEn(g.inicio, zona)}</strong>, de {horaLocal(g.inicio, zona)} a {horaLocal(g.fin, zona)} (hora de {lugarDeZona(zona)})
           </p>
           <p>
             {g.evento.nombre}
             {g.closer ? ` · ${t.con(g.closer)}` : ""}
           </p>
-          {g.estado === "cancelada" && <p className="ag-aviso">{t.cancelada}</p>}
+          {g.estado === "cancelada" && <p className="ag-aviso">{g.hay_otra ? t.sustituida : t.cancelada}</p>}
           {g.estado === "pasada" && <p className="ag-ayuda">{t.pasada}</p>}
           {g.estado === "reservada" && g.enlace_videollamada && (
             <a className="ag-boton" href={g.enlace_videollamada} target="_blank" rel="noopener noreferrer">
@@ -141,7 +141,7 @@ export function GestionarReserva(p: PropsGestionar) {
               </div>
             </div>
           )}
-          {g.estado !== "reservada" && (
+          {g.estado !== "reservada" && !g.hay_otra && (
             <p className="ag-gestionar">
               <a href={`${(p.rutaReservar ?? "/reservar").replace(/\/$/, "")}/${g.slug}`}>{t.reservarOtra}</a>
             </p>
