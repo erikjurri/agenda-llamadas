@@ -58,12 +58,15 @@ Lo mismo que en B, con la CLI de Supabase:
 
 ```bash
 supabase link --project-ref TU-PROYECTO
-supabase db push                       # aplica las tres migraciones, en orden
-supabase functions deploy agenda --no-verify-jwt
-supabase functions deploy agenda-panel --no-verify-jwt
-supabase functions deploy agenda-correos --no-verify-jwt
-supabase secrets set AGENDA_WEB=https://tuweb.com ...
+supabase db push --remote --dry-run    # enseña lo que va a aplicar, sin tocar nada
+supabase db push --remote --yes        # aplica las tres migraciones, en orden
+supabase functions deploy agenda --no-verify-jwt --yes
+supabase functions deploy agenda-panel --no-verify-jwt --yes
+supabase functions deploy agenda-correos --no-verify-jwt --yes
+supabase secrets set AGENDA_WEB=https://tuweb.com ... --yes
 ```
+
+Son las órdenes de la versión 3 de la CLI. Desde ella, `db push` sin `--remote` va a la base de tu ordenador, y `--yes` es el permiso para cambiar tu proyecto cuando la orden la lanza un asistente. Con la versión 2, quita `--remote` y `--yes`.
 
 Después, `supabase/cron.sql` y la primera cuenta del panel en el editor de SQL, y las rutas en tu web. `src/agenda/conexion.ts` lee `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` (o `VITE_SUPABASE_ANON_KEY`).
 

@@ -35,7 +35,7 @@
 ## Cómo actualizar una agenda instalada
 
 1. Trae los cambios con `git pull`. Si copiaste los archivos dentro de otro proyecto, vuelve a copiar `supabase/functions/`, `src/agenda/`, `public/agenda-incrustar.js` y la migración nueva, y conserva tu `src/agenda/conexion.ts`.
-2. Aplica la migración `supabase/migrations/20261222000000_arreglos_diciembre.sql` (con `supabase db push`, o pegándola en el editor de SQL). Conserva tus datos y se puede aplicar dos veces.
+2. Aplica la migración `supabase/migrations/20261222000000_arreglos_diciembre.sql` (con `supabase db push --remote`, o pegándola en el editor de SQL). Conserva tus datos y se puede aplicar dos veces.
 3. Vuelve a publicar las funciones `agenda`, `agenda-panel` y `agenda-correos`, y publica tu web.
 
 Tu tarea de cada minuto y tu `AGENDA_CRON_CLAVE` siguen valiendo. Si quieres dejar de tener la clave copiada a mano, ejecuta otra vez `supabase/cron.sql`.
