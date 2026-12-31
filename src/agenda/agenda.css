@@ -141,6 +141,11 @@
   justify-content: space-between;
   margin-bottom: 10px;
 }
+/* Con pocas semanas por delante no hay flechas: el título guarda su altura. */
+.ag-seguidas {
+  justify-content: center;
+  min-height: 36px;
+}
 .ag-mes-nombre {
   font-weight: 600;
 }
