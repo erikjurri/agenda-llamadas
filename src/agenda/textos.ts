@@ -39,6 +39,7 @@ export const TEXTOS = {
   revisaDatos: "Revisa los campos marcados.",
   demasiadas: "Has hecho muchos intentos seguidos. Espera un minuto y vuelve a probar.",
   demasiadasCorreo: "Con este correo se han pedido muchas llamadas en la última hora. Vuelve a probar dentro de una hora.",
+  demasiadasConexion: "Desde tu conexión se han reservado muchas llamadas en la última hora. Prueba con otra wifi o con los datos del móvil.",
   otraReserva: "Con este correo se acaba de reservar otra llamada, y esa es la que vale. Mira tu correo: ahí tienes la confirmación.",
   errorReservar: "No hemos podido confirmar la llamada. Vuelve a intentarlo en un momento.",
   confirmada: "Llamada confirmada",

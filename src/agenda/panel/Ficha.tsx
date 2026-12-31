@@ -73,7 +73,9 @@ export function Ficha(p: { r: FilaReserva; zona: string; ctx: Contexto; accion: 
     <div className="agp-ficha-dentro">
       {sinPersona && (
         <p className="agp-aviso agp-mal">
-          {r.asignacion_error ? `No se ha podido apuntar en Google Calendar: ${r.asignacion_error.replace(/\.$/, "")}.` : "Nadie la atiende todavía."} {admin && "Elige a quién se la das y se apunta en su calendario."}
+          {r.closer_id && r.asignacion_error
+            ? `Le falta su evento de Google Calendar: ${r.asignacion_error.replace(/\.$/, "")}. Se vuelve a intentar solo cada pocos minutos.${admin ? " Si prefieres dársela a otra persona, elígela aquí." : ""}`
+            : `Nadie la atiende todavía.${admin ? " Elige a quién se la das y se apunta en su calendario." : ""}`}
         </p>
       )}
       {(viva || r.telefono || r.email) && (

@@ -7,6 +7,7 @@ import { libresPorHora, porDias, type Horario } from "../supabase/functions/_com
 const MIGRACION_1 = readFileSync(new URL("../supabase/migrations/20261204000000_agenda.sql", import.meta.url), "utf8");
 const MIGRACION_2 = readFileSync(new URL("../supabase/migrations/20261206000000_arreglos_revision.sql", import.meta.url), "utf8");
 const MIGRACION_3 = readFileSync(new URL("../supabase/migrations/20261222000000_arreglos_diciembre.sql", import.meta.url), "utf8");
+const MIGRACION_4 = readFileSync(new URL("../supabase/migrations/20261231000000_arreglos_mucha_gente.sql", import.meta.url), "utf8");
 
 describe("revisión de la migración", () => {
   it("con los papeles y los permisos por defecto de Supabase, dos veces seguidas", async () => {
@@ -19,8 +20,8 @@ describe("revisión de la migración", () => {
       alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
       create publication supabase_realtime;
     `);
-    // Dos pasadas completas (1, 2, 3, 2, 3): tiene que poder ejecutarse otra vez sin romperse.
-    for (const m of [MIGRACION_1, MIGRACION_2, MIGRACION_3, MIGRACION_2, MIGRACION_3]) await pg.exec(m);
+    // Dos pasadas completas (1, 2, 3, 4, 2, 3, 4): tiene que poder ejecutarse otra vez sin romperse.
+    for (const m of [MIGRACION_1, MIGRACION_2, MIGRACION_3, MIGRACION_4, MIGRACION_2, MIGRACION_3, MIGRACION_4]) await pg.exec(m);
     const pub = await pg.query("select tablename from pg_publication_tables where pubname = 'supabase_realtime'");
     expect(pub.rows).toEqual([{ tablename: "agenda_pulso" }]);
     // anon no lee reservas ni llama funciones; sí lee el pulso.
@@ -46,6 +47,20 @@ describe("revisión de la migración", () => {
         expect(await prueba(rol, `select public.${f}('{}'::jsonb)`)).toMatch(/permission denied/);
       }
     }
+    // Lo de enero: las tablas, el número de versión y cada función nueva, solo para el servidor.
+    for (const rol of ["anon", "authenticated"]) {
+      for (const t of ["agenda_cola", "agenda_calendarios_leidos"]) expect(await prueba(rol, `select * from public.${t}`)).toMatch(/permission denied/);
+      expect(await prueba(rol, "select nextval('public.agenda_version')")).toMatch(/permission denied/);
+      for (const f of ["agenda_cola_turno", "agenda_cola_soltar", "agenda_cola_apuntar", "agenda_cola_llave", "agenda_correos_devolver", "agenda_correos_liberar", "agenda_calendarios_por_leer", "agenda_calendario_leido", "agenda_evento_dias", "agenda_salud"]) {
+        expect(await prueba(rol, `select public.${f}('{}'::jsonb)`)).toMatch(/permission denied/);
+      }
+      for (const f of ["agenda_hay_trabajo", "agenda_faltas", "agenda_horas_cambian"]) expect(await prueba(rol, `select public.${f}()`)).toMatch(/permission denied/);
+    }
+    for (const f of ["agenda_cola_llave", "agenda_calendarios_por_leer", "agenda_salud"]) expect(await prueba("service_role", `select public.${f}('{}'::jsonb)`)).toBe("ok");
+    expect(await prueba("service_role", "select public.agenda_hay_trabajo()")).toBe("ok");
+    // Ninguna función de la agenda se queda abierta para quien no es el servidor.
+    const abiertas = await pg.query("select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname like 'agenda%' and has_function_privilege('anon', p.oid, 'execute')");
+    expect(abiertas.rows).toEqual([]);
     expect(await prueba("service_role", "select public.agenda_eventos_sobrantes_tomar('{}'::jsonb)")).toBe("ok");
     expect(await prueba("service_role", "select public.agenda_reservas_a_medias('{}'::jsonb)")).toBe("ok");
     // La secuencia del pulso queda con los permisos por defecto para anon.
@@ -54,6 +69,7 @@ describe("revisión de la migración", () => {
     await pg.exec(MIGRACION_1);
     await pg.exec(MIGRACION_2);
     await pg.exec(MIGRACION_3);
+    await pg.exec(MIGRACION_4);
     expect(await prueba("anon", "select public.agenda_mia()")).toBe("ok");
   });
 });

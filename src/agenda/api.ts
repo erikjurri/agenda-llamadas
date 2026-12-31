@@ -14,14 +14,14 @@ export type Confirmacion = {
 };
 
 /**
- * `otra_reserva`: el mismo correo hizo otra reserva a la vez y vale la más reciente. `por: "correo"` (con `demasiadas`): el
- * tope es el de reservas por correo en una hora, no el de intentos seguidos.
+ * `otra_reserva`: el mismo correo hizo otra reserva a la vez y vale la más reciente. `por` (con `demasiadas`): el tope es el de reservas
+ * en una hora con el mismo correo o desde la misma conexión, no el de intentos seguidos.
  */
 export type Rechazo = {
   ok: false;
   motivo: "no_existe" | "cerrado" | "ocupada" | "datos" | "no_se_puede_cambiar" | "demasiadas" | "otra_reserva" | "sin_calendario" | "error" | "red" | "tiempo";
   errores?: Record<string, string> | null | undefined;
-  por?: "correo" | undefined;
+  por?: "correo" | "conexion" | undefined;
 };
 
 export type Gestion =

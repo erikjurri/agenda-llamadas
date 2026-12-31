@@ -16,6 +16,8 @@ export class ErrorGoogle extends Error {
   constructor(
     message: string,
     readonly estado: number | null = null,
+    /** El motivo con el que contesta Google: rateLimitExceeded, quotaExceeded, forbidden, invalid_grant… */
+    readonly razon: string | null = null,
   ) {
     super(message);
     this.name = "ErrorGoogle";
@@ -40,6 +42,19 @@ export type EventoNuevo = {
 
 export type HuecosLeidos = { eventos: EventoHueco[]; error: string | null; pasajero: boolean };
 
+/** Un evento que se ha tocado en Google Calendar: movido, borrado o contestado por quien estaba invitado. */
+export type EventoTocado = {
+  id: string;
+  borrado: boolean;
+  /** En milisegundos. null: lo han pasado a «todo el día» o Google no lo dice. */
+  inicio: number | null;
+  fin: number | null;
+  /** Cuándo se tocó, en milisegundos. null: Google no lo dice. */
+  tocado: number | null;
+  /** Lo que ha contestado cada persona invitada: accepted, declined, tentative o needsAction. */
+  invitados: { email: string; respuesta: string }[];
+};
+
 export interface GoogleCalendar {
   /** Los calendarios de la cuenta conectada. */
   lista(): Promise<EntradaLista[]>;
@@ -63,6 +78,15 @@ export interface GoogleCalendar {
   inicioEvento(calendario: string, id: string): Promise<number | null>;
   /** Cambia de hora un evento (y, si se da, su descripción: lleva los enlaces de gestión); Google avisa a los invitados. */
   moverEvento(calendario: string, id: string, inicio: Date, fin: Date, zona: string, avisar?: boolean, descripcion?: string): Promise<void>;
+  /** El enlace de Google Meet de un evento que se quedó sin él: el que ya tenga o, si no tiene sala, una nueva. null: todavía no está. */
+  salaDe?(calendario: string, id: string): Promise<string | null>;
+  /** Los eventos de un calendario que se han tocado desde un momento, también los borrados. */
+  cambios?(calendario: string, desde: Date): Promise<EventoTocado[]>;
+  /**
+   * El mismo Google con un tiempo máximo para todo lo que se le pida desde ahora, reintentos incluidos. Mientras una persona espera
+   * delante de la pantalla, lo que Google no conteste a tiempo lo termina después la cola.
+   */
+  conPlazo?(ms: number): GoogleCalendar;
 }
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -88,18 +112,31 @@ export function transporteOAuth(
 ): Transporte {
   let token: { valor: string; caduca: number } | null = null;
   let enCamino: Promise<string> | null = null;
-  async function renovar(): Promise<string> {
+  /** Un fallo suelto de Google al dar el permiso se vuelve a intentar una vez. */
+  const renovar = (): Promise<string> => pedirToken().catch((e: unknown) => (reintentable(e) ? pedirToken() : Promise.reject(e)));
+  async function pedirToken(): Promise<string> {
     const cuerpo = new URLSearchParams({
       client_id: credenciales.clientId,
       client_secret: credenciales.clientSecret,
       refresh_token: credenciales.refreshToken,
       grant_type: "refresh_token",
     });
-    const r = await pedir(TOKEN_GOOGLE, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: cuerpo.toString() });
+    const corte = new AbortController();
+    const fin = setTimeout(() => corte.abort(), ESPERA_GOOGLE.tiempo);
+    let r: Response;
+    try {
+      r = await pedir(TOKEN_GOOGLE, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: cuerpo.toString(), signal: corte.signal });
+    } catch (e) {
+      throw new ErrorGoogle(`Sin conexión con Google al renovar el acceso: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      clearTimeout(fin);
+    }
     if (!r.ok) {
       const texto = await r.text().catch(() => "");
-      // invalid_grant: el refresh token caducó o se revocó (en modo «Prueba» de Google caduca a los 7 días).
-      throw new ErrorGoogle(`No se pudo renovar el acceso a Google (${r.status}): ${texto.slice(0, 200)}`, r.status === 400 ? 401 : r.status);
+      // invalid_grant: el permiso caducó o se retiró. Pasa al cambiar la contraseña de la cuenta si el permiso incluye Gmail, a los
+      // 7 días si la app de Google está «En pruebas», a los 6 meses sin usarlo o si la persona lo quita.
+      const retirado = r.status === 400 || r.status === 401;
+      throw new ErrorGoogle(`No se pudo renovar el acceso a Google (${r.status}): ${texto.slice(0, 200)}`, retirado ? 401 : r.status, retirado ? PERMISO_RETIRADO : null);
     }
     const j = (await r.json()) as { access_token: string; expires_in?: number };
     token = { valor: j.access_token, caduca: reloj() + Math.max(60, (j.expires_in ?? 3600) - 60) * 1000 };
@@ -143,11 +180,31 @@ export function transporteDeEntorno(env: Record<string, string | undefined>, ped
   return null;
 }
 
-/** Cuánto se espera a Google en cada petición y cuántas veces se reintenta un 429, un 5xx o un corte. */
-export const ESPERA_GOOGLE = { tiempo: 8_000, reintentos: 2, pausa: 400, pausaMaxima: 3_000 };
+/**
+ * Cuánto se espera a Google en cada petición y cuántas veces se reintenta: un 5xx o un corte, `reintentos`; cuando frena por ir
+ * demasiado deprisa, `frenos`, con una espera que se dobla cada vez.
+ */
+export const ESPERA_GOOGLE = { tiempo: 8_000, reintentos: 2, pausa: 400, pausaMaxima: 3_000, frenos: 6, frenoMaximo: 8_000 };
 
-/** ¿Merece la pena reintentar? Demasiadas peticiones (429), un fallo de Google (5xx) o sin respuesta. */
-export const reintentable = (e: unknown): boolean => e instanceof ErrorGoogle && (e.estado === null || e.estado === 429 || e.estado >= 500);
+/** La razón de un permiso que Google ya no da por bueno: hay que volver a conectar la cuenta. */
+export const PERMISO_RETIRADO = "permiso_retirado";
+
+/** Google pide ir más despacio: 429 o, igual de a menudo, un 403 con una de estas razones (por persona o por calendario). */
+const FRENOS = new Set(["rateLimitExceeded", "userRateLimitExceeded"]);
+export const esFreno = (e: unknown): boolean => e instanceof ErrorGoogle && (e.estado === 429 || (e.estado === 403 && FRENOS.has(e.razon ?? "")));
+
+/** ¿Merece la pena reintentar? Google frena, falla (5xx) o no contesta. */
+export const reintentable = (e: unknown): boolean => e instanceof ErrorGoogle && (e.estado === null || e.estado >= 500 || esFreno(e));
+
+/** La razón que trae el cuerpo de un error de Google, o null. */
+function razonDe(cuerpo: string): string | null {
+  try {
+    const e = (JSON.parse(cuerpo) as { error?: { errors?: { reason?: string }[]; status?: string } }).error;
+    return e?.errors?.[0]?.reason ?? e?.status ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /** El id del evento de una reserva: el de la reserva sin guiones (Google admite 0-9 y a-v, de 5 a 1024 caracteres). */
 export const idEvento = (reserva: string): string => {
@@ -161,32 +218,47 @@ const enc = encodeURIComponent;
 export function googleCalendar(
   t: Transporte,
   pedir: Fetch = (u, i) => fetch(u, i),
-  espera: typeof ESPERA_GOOGLE = ESPERA_GOOGLE,
+  tiempos: Partial<typeof ESPERA_GOOGLE> = {},
+  /** El momento (ms) en que se deja de esperar a Google. Lo pone conPlazo(). */
+  limite: number = Infinity,
 ): GoogleCalendar {
+  const espera = { ...ESPERA_GOOGLE, ...tiempos };
   const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
   async function unaVez<T>(metodo: string, ruta: string, cuerpo?: unknown): Promise<T> {
+    const tiempo = Math.min(espera.tiempo, limite - Date.now());
+    if (tiempo <= 0) throw new ErrorGoogle("Google tarda demasiado: lo termina la cola");
     const corte = new AbortController();
-    const reloj = setTimeout(() => corte.abort(), espera.tiempo);
-    let r: Response;
-    try {
-      r = await pedir(`${t.base}${ruta}`, {
+    let reloj: ReturnType<typeof setTimeout> | undefined;
+    // El corte vale también mientras se renueva el permiso, que va antes que la petición.
+    const cortado = new Promise<never>((_, mal) => {
+      reloj = setTimeout(() => {
+        corte.abort();
+        mal(new Error(`más de ${Math.round(tiempo / 100) / 10} s sin respuesta`));
+      }, tiempo);
+    });
+    const pedirla = async () =>
+      pedir(`${t.base}${ruta}`, {
         method: metodo,
         headers: await t.cabeceras(),
         signal: corte.signal,
         ...(cuerpo === undefined ? {} : { body: JSON.stringify(cuerpo) }),
       });
+    let r: Response;
+    try {
+      const enCurso = pedirla();
+      enCurso.catch(() => undefined);
+      r = await Promise.race([enCurso, cortado]);
     } catch (e) {
       if (e instanceof ErrorGoogle) throw e;
-      const motivo = corte.signal.aborted ? `más de ${espera.tiempo / 1000} s sin respuesta` : e instanceof Error ? e.message : String(e);
-      throw new ErrorGoogle(`Sin conexión con Google: ${motivo}`);
+      throw new ErrorGoogle(`Sin conexión con Google: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       clearTimeout(reloj);
     }
     if (!r.ok) {
       const texto = await r.text().catch(() => "");
       if (r.status === 401) t.olvidarToken?.();
-      const error = new ErrorGoogle(`Google ${metodo} ${ruta.split("?")[0]}: ${r.status} ${texto.slice(0, 300)}`, r.status);
+      const error = new ErrorGoogle(`Google ${metodo} ${ruta.split("?")[0]}: ${r.status} ${texto.slice(0, 300)}`, r.status, razonDe(texto));
       const tras = Number(r.headers.get("retry-after"));
       if (Number.isFinite(tras) && tras > 0) error.tras = tras * 1000;
       throw error;
@@ -196,27 +268,37 @@ export function googleCalendar(
     return (texto ? JSON.parse(texto) : undefined) as T;
   }
 
-  /** Con reintentos y una espera que crece (respetando Retry-After) ante un 429, un 5xx o un corte. Un 401 se
-   * reintenta una vez, con el token renovado. */
+  /** Con reintentos y una espera que crece (respetando Retry-After) cuando Google frena, falla o no contesta, sin pasarse del
+   * plazo. Un 401 se reintenta una vez, con el token renovado. */
   async function llamar<T>(metodo: string, ruta: string, cuerpo?: unknown): Promise<T> {
     let renovado = false;
     for (let intento = 0; ; intento++) {
       try {
         return await unaVez<T>(metodo, ruta, cuerpo);
       } catch (e) {
-        if (e instanceof ErrorGoogle && e.estado === 401 && !renovado && t.nombre === "oauth") {
+        if (e instanceof ErrorGoogle && e.estado === 401 && e.razon !== PERMISO_RETIRADO && !renovado && t.nombre === "oauth") {
           renovado = true;
           intento--;
           continue;
         }
-        if (!reintentable(e) || intento >= espera.reintentos) throw e;
-        const pausa = Math.min(espera.pausaMaxima, (e as ErrorGoogle).tras ?? espera.pausa * 2 ** intento + Math.random() * espera.pausa);
+        const freno = esFreno(e);
+        if (!reintentable(e) || intento >= (freno ? espera.frenos : espera.reintentos)) throw e;
+        const crece = espera.pausa * 2 ** intento;
+        // Cuando frena, cada petición espera un rato distinto: si las que chocaron volvieran a la vez, chocarían otra vez.
+        const pausa = Math.min(freno ? espera.frenoMaximo : espera.pausaMaxima, (e as ErrorGoogle).tras ?? (freno ? crece * (1 + 2 * Math.random()) : crece + Math.random() * espera.pausa));
+        if (Date.now() + pausa >= limite) throw e;
         await dormir(pausa);
       }
     }
   }
 
-  type Evento = { id: string; status?: string; start?: { dateTime?: string }; hangoutLink?: string; conferenceData?: { entryPoints?: { entryPointType?: string; uri?: string }[] } };
+  type Evento = {
+    id: string;
+    status?: string;
+    start?: { dateTime?: string };
+    hangoutLink?: string;
+    conferenceData?: { entryPoints?: { entryPointType?: string; uri?: string }[]; createRequest?: { status?: { statusCode?: string } } };
+  };
   const meetDe = (v: Evento) => v.hangoutLink ?? v.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? null;
 
   return {
@@ -324,7 +406,7 @@ export function googleCalendar(
 
     async crearEvento(calendario, e) {
       const id = idEvento(e.peticion);
-      const cuerpo = {
+      const cuerpo = (invitado: EventoNuevo["invitado"]) => ({
         id,
         summary: e.titulo,
         description: e.descripcion,
@@ -332,19 +414,25 @@ export function googleCalendar(
         end: { dateTime: e.fin.toISOString(), timeZone: e.zona },
         ...(e.lugar ? { location: e.lugar } : {}),
         // Invitado obligatorio: así la invitación no dice «Your attendance is optional».
-        attendees: e.invitado ? [{ email: e.invitado.email, displayName: e.invitado.nombre, optional: false, responseStatus: "needsAction" }] : [],
+        attendees: invitado ? [{ email: invitado.email, displayName: invitado.nombre, optional: false, responseStatus: "needsAction" }] : [],
         ...(e.meet ? { conferenceData: { createRequest: { requestId: e.peticion, conferenceSolutionKey: { type: "hangoutsMeet" } } } } : {}),
         reminders: { useDefault: true },
         // «Ocupado»: así esta hora deja de estar libre para todo lo que lea ese calendario.
         transparency: "opaque",
         guestsCanModify: false,
         guestsCanInviteOthers: false,
-      };
+      });
       const ruta = `/calendars/${enc(calendario)}/events`;
       const leer = () => llamar<Evento>("GET", `${ruta}/${enc(id)}`);
+      const crear = (invitado: EventoNuevo["invitado"]) => llamar<Evento>("POST", `${ruta}?conferenceDataVersion=1&sendUpdates=${e.avisar && invitado ? "all" : "none"}`, cuerpo(invitado));
       let creado: Evento;
       try {
-        creado = await llamar<Evento>("POST", `${ruta}?conferenceDataVersion=1&sendUpdates=${e.avisar ? "all" : "none"}`, cuerpo);
+        // La cuenta ha llegado a su tope de invitaciones de Google Calendar: el evento se crea igual, sin invitar. Quien reserva
+        // tiene su correo de confirmación, con el enlace y el botón para añadirla a su calendario.
+        creado = await crear(e.invitado).catch((error: unknown) => {
+          if (e.invitado && error instanceof ErrorGoogle && error.estado === 403 && error.razon === "quotaExceeded") return crear(null);
+          throw error;
+        });
       } catch (error) {
         // 409: ya existe (otro intento de la misma reserva lo creó). Un corte o un 5xx: quizá se creó; se mira.
         if (!(error instanceof ErrorGoogle) || !(error.estado === 409 || reintentable(error))) throw error;
@@ -355,12 +443,17 @@ export function googleCalendar(
         }
         // Ese id es de un evento que se borró: Google lo recuerda como cancelado y no deja volver a usarlo.
         if (creado.status === "cancelled") throw error;
+        // Se creó en un intento anterior y la llamada ha cambiado de hora desde entonces.
+        if (creado.start?.dateTime && Date.parse(creado.start.dateTime) !== e.inicio.getTime()) {
+          const { start, end } = cuerpo(null);
+          await llamar<unknown>("PATCH", `${ruta}/${enc(id)}?sendUpdates=${e.avisar ? "all" : "none"}`, { start, end, description: e.descripcion });
+        }
       }
       let enlace = e.meet ? meetDe(creado) : null;
-      if (e.meet && !enlace) {
-        // La sala de Meet a veces tarda un momento en estar lista: se pregunta una vez más.
-        const otra = await leer().catch(() => creado);
-        enlace = meetDe(otra);
+      // La sala de Meet a veces tarda un momento en estar lista: se pregunta dos veces más. Si aun así no está, la recoge la cola.
+      for (let i = 1; e.meet && !enlace && i <= 2 && Date.now() + espera.pausa * i < limite; i++) {
+        await dormir(espera.pausa * i);
+        enlace = meetDe(await leer().catch(() => creado));
       }
       return { id: creado.id, meet_url: enlace };
     },
@@ -388,6 +481,48 @@ export function googleCalendar(
         ...(descripcion !== undefined ? { description: descripcion } : {}),
       });
     },
+
+    async salaDe(calendario, id) {
+      const ruta = `/calendars/${enc(calendario)}/events/${enc(id)}`;
+      const ev = await llamar<Evento>("GET", ruta);
+      const ya = meetDe(ev);
+      if (ya || ev.status === "cancelled" || ev.conferenceData?.createRequest?.status?.statusCode === "pending") return ya;
+      const con = await llamar<Evento>("PATCH", `${ruta}?conferenceDataVersion=1&sendUpdates=none`, {
+        conferenceData: { createRequest: { requestId: `${id}-${Date.now().toString(36)}`, conferenceSolutionKey: { type: "hangoutsMeet" } } },
+      });
+      return meetDe(con);
+    },
+
+    async cambios(calendario, desde) {
+      type Item = { id: string; status?: string; updated?: string; start?: { dateTime?: string }; end?: { dateTime?: string }; attendees?: { email?: string; self?: boolean; responseStatus?: string }[] };
+      const campos = "nextPageToken,items(id,status,updated,start(dateTime),end(dateTime),attendees(email,self,responseStatus))";
+      const ms = (x: string | undefined) => {
+        const v = Date.parse(x ?? "");
+        return Number.isNaN(v) ? null : v;
+      };
+      const salida: EventoTocado[] = [];
+      let pagina: string | undefined;
+      for (let i = 0; i < 20; i++) {
+        const r = await llamar<{ items?: Item[]; nextPageToken?: string }>(
+          "GET",
+          `/calendars/${enc(calendario)}/events?showDeleted=true&maxResults=250&updatedMin=${enc(desde.toISOString())}&fields=${enc(campos)}${pagina ? `&pageToken=${enc(pagina)}` : ""}`,
+        );
+        for (const e of r?.items ?? [])
+          salida.push({
+            id: e.id,
+            borrado: e.status === "cancelled",
+            inicio: ms(e.start?.dateTime),
+            fin: ms(e.end?.dateTime),
+            tocado: ms(e.updated),
+            invitados: (e.attendees ?? []).filter((a) => a.email && !a.self).map((a) => ({ email: a.email!.toLowerCase(), respuesta: a.responseStatus ?? "needsAction" })),
+          });
+        pagina = r?.nextPageToken;
+        if (!pagina) break;
+      }
+      return salida;
+    },
+
+    conPlazo: (ms) => googleCalendar(t, pedir, tiempos, Math.min(limite, Date.now() + ms)),
   };
 }
 

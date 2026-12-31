@@ -3,26 +3,27 @@
 //
 //   agenda         la página pública: horas, reservar, gestionar (ver, cambiar, cancelar) y el .ics
 //   agenda-panel   el panel del equipo: eventos, personas, horarios, reservas, correos y ajustes (con sesión)
-//   agenda-correos la cola de correos: la llama pg_cron cada minuto
+//   agenda-correos la cola (cola.ts): correos, lo que quedó a medias y Google Calendar. La llama pg_cron cada pocos segundos
 import type { ReservaConContexto } from "./base.ts";
 import { textoIcs } from "./calendario.ts";
 import { TopeMinuto } from "./cache.ts";
-
-import { type Cartero, componer, correosDeSuceso, type NombrePlantilla, NOMBRES_PLANTILLAS, sigueValiendo, variablesDe } from "./correos.ts";
+import { darVuelta } from "./cola.ts";
+import { type Cartero, correosDeSuceso, variablesDe } from "./correos.ts";
 import {
   cancelar,
   comprobarCalendarios,
   type Confirmada,
+  conPlazo,
   type Deps,
   encolarCloser,
   enlacesDe,
   type EntradaReserva,
   horasLibres,
   nombreDeHueco,
+  PLAZO,
   ponerAlDiaEvento,
   programarCorreos,
   reservar,
-  terminarPendientes,
   vistaGestion,
 } from "./reservar.ts";
 import { origenPermitido } from "./entorno.ts";
@@ -66,10 +67,13 @@ export function rutaDe(req: Request, funcion: string): string {
   return resto || "/";
 }
 
-/** La IP de quien pide, para los topes. Detrás de Supabase llega en x-forwarded-for. */
+/**
+ * La IP de quien pide, para los topes. Supabase va detrás de Cloudflare, que pone la de verdad en cf-connecting-ip; en x-forwarded-for
+ * cualquiera puede escribir otra delante.
+ */
 export function ipDe(req: Request): string {
   const f = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return f || req.headers.get("cf-connecting-ip") || req.headers.get("x-real-ip") || "sin-ip";
+  return req.headers.get("cf-connecting-ip") || f || req.headers.get("x-real-ip") || "sin-ip";
 }
 
 export async function cuerpoDe(req: Request): Promise<Record<string, unknown>> {
@@ -111,25 +115,41 @@ export type OpcionesPublica = OpcionesHttp & {
   topeReservas?: number;
   /** Cuántas reservas por hora puede hacer un mismo correo (cuenta en la base, vale para todos los servidores). */
   topeCorreoHora?: number;
+  /** Cuántas llamadas nuevas por hora se guardan desde una misma conexión (cuenta en la base). */
+  topeConexionHora?: number;
+  /** Pone en marcha la cola (cola.ts, empujon): `true` después de una reserva, un cambio o una cancelación; `false` con cada visita. */
+  empujar?: (ya: boolean) => void;
 };
 
 export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Request) => Promise<Response> {
-  const topeHoras = new TopeMinuto(o.topeHoras ?? 90);
-  const topeReservas = new TopeMinuto(o.topeReservas ?? 10);
+  // En el móvil, cientos de personas salen a internet con la misma conexión: los topes por conexión frenan a un robot y dejan pasar un
+  // directo entero.
+  const topeHoras = new TopeMinuto(o.topeHoras ?? 600);
+  const topeReservas = new TopeMinuto(o.topeReservas ?? 40);
   const topeCorreo = o.topeCorreoHora ?? 8;
+  const topeConexion = o.topeConexionHora ?? 30;
+  const empujar = o.empujar ?? (() => undefined);
 
   async function leerPorToken(t: unknown): Promise<ReservaConContexto | null> {
     return esClaveGestion(t) ? await deps.base.leer({ token: t }) : null;
   }
 
   async function intentar(req: Request, entrada: EntradaReserva, cambiar: ReservaConContexto | null): Promise<Response> {
-    if (!topeReservas.cabe(ipDe(req))) return json(req, o, { ok: false, motivo: "demasiadas" }, 429, { "Retry-After": "60" });
+    const ip = ipDe(req);
+    if (!topeReservas.cabe(ip)) return json(req, o, { ok: false, motivo: "demasiadas" }, 429, { "Retry-After": "60" });
+    // Un robot con un correo distinto cada vez podría llenar la agenda: a partir de cierto número por hora, esa conexión espera.
+    const suyas = `conexion:${ip}`;
+    if (!cambiar && (await deps.base.contador(suyas, 3600, false)) >= topeConexion) return json(req, o, { ok: false, motivo: "demasiadas", por: "conexion" }, 429, { "Retry-After": "3600" });
     // El tope por correo cuenta cuando el correo ya está validado: un envío con un campo mal escrito, que no reserva nada,
     // no gasta ninguno de los intentos de la hora.
     const r = await reservar(deps, entrada, cambiar, {
       alValidar: async (email) => (await deps.base.contador(`reservar:${email}`, 3600)) <= topeCorreo,
     });
-    if (r.ok) return json(req, o, respuestaConfirmada(r));
+    if (r.ok) {
+      if (!cambiar) await deps.base.contador(suyas, 3600).catch(() => 0);
+      empujar(true);
+      return json(req, o, respuestaConfirmada(r));
+    }
     // `por: "correo"`: el tope es del correo (una hora), no de los intentos seguidos desde la misma conexión (un minuto).
     if (r.motivo === "demasiadas") return json(req, o, { ok: false, motivo: "demasiadas", por: "correo" }, 429, { "Retry-After": "3600" });
     const estado = r.motivo === "no_existe" ? 404 : r.motivo === "datos" ? 422 : r.motivo === "ocupada" || r.motivo === "cerrado" || r.motivo === "no_se_puede_cambiar" || r.motivo === "otra_reserva" ? 409 : r.motivo === "sin_calendario" ? 503 : 500;
@@ -145,6 +165,7 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
         if (!topeHoras.cabe(ipDe(req))) return json(req, o, { ok: false, motivo: "demasiadas" }, 429, { "Retry-After": "30" });
         const slug = url.searchParams.get("evento");
         if (!esSlug(slug)) return json(req, o, { ok: false, motivo: "no_existe" }, 404);
+        empujar(false);
         const h = await horasLibres(deps, slug);
         return json(req, o, h, h.ok ? 200 : h.motivo === "no_existe" ? 404 : h.motivo === "sin_calendario" ? 503 : 200);
       }
@@ -193,6 +214,7 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
         const c = await leerPorToken(b["r"]);
         if (!c) return json(req, o, { ok: false, motivo: "no_existe" }, 404);
         const r = await cancelar(deps, c, "persona", texto(b["motivo"]));
+        if (r.ok) empujar(true);
         return json(req, o, r, r.ok ? 200 : 409);
       }
 
@@ -208,6 +230,13 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
             ...cabecerasCors(req, o),
           },
         });
+      }
+
+      // Para quien vigila las webs: si algo falla y qué es, sin ningún dato. 200 si va todo bien y 503 si no.
+      if (req.method === "GET" && ruta === "/salud") {
+        if (!topeHoras.cabe(ipDe(req))) return json(req, o, { ok: false, motivo: "demasiadas" }, 429, { "Retry-After": "30" });
+        const s = await deps.base.salud();
+        return json(req, o, { ok: s.ok, problemas: s.problemas.map((x) => x.que) }, s.ok ? 200 : 503);
       }
 
       return json(req, o, { ok: false, motivo: "no_existe" }, 404);
@@ -306,18 +335,22 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
             const closers = (todo["closers"] as { id: string }[]).filter((c) => c.id === rol.closer_id);
             return ok({ ok: true, rol, ...todo, closers, equipo: [] });
           }
-          return ok({ ok: true, rol, ...todo });
+          return ok({ ok: true, rol, ...todo, salud: await deps.base.salud().catch(() => null) });
         }
         case "evento_guardar": {
           const zonaMala = zonaMalaDe((b["evento"] as { zona?: unknown } | null | undefined)?.zona);
           if (zonaMala) return ok({ ok: false, error: zonaMala });
           deps.cache?.olvidar("ocupado|");
-          return ok(await rpc("agenda_evento_guardar", { evento: b["evento"], ...(Array.isArray(b["closers"]) ? { closers: b["closers"] } : {}) }));
+          const r = (await rpc("agenda_evento_guardar", { evento: b["evento"], ...(Array.isArray(b["closers"]) ? { closers: b["closers"] } : {}) })) as { ok: boolean; evento?: { id: string } };
+          const evento = b["evento"] as { dias_vista_max?: unknown };
+          return ok(r.ok && r.evento && "dias_vista_max" in evento ? await rpc("agenda_evento_dias", { id: r.evento.id, dias_vista_max: evento.dias_vista_max }) : r);
         }
         case "evento_borrar":
           return ok(await rpc("agenda_evento_borrar", { id: b["id"] }));
-        case "evento_duplicar":
-          return ok(await rpc("agenda_evento_duplicar", { id: b["id"] }));
+        case "evento_duplicar": {
+          const r = (await rpc("agenda_evento_duplicar", { id: b["id"] })) as { ok: boolean; evento?: { id: string } };
+          return ok(r.ok && r.evento ? await rpc("agenda_evento_dias", { id: r.evento.id, como: b["id"] }) : r);
+        }
         case "closer_guardar": {
           const zonaMala = zonaMalaDe((b["closer"] as { zona?: unknown } | null | undefined)?.zona);
           if (zonaMala) return ok({ ok: false, error: zonaMala });
@@ -365,14 +398,14 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
           if (!cambio.ok) return ok({ ok: false, error: cambio.repetida ? "Esa persona ya tiene una llamada que se pisa con esta." : "La reserva ya no está activa." });
           deps.cache?.olvidar("ocupado|");
           const ahora = (await deps.base.leer({ id: c.reserva.id }))!;
-          const hecho = await ponerAlDiaEvento(deps, ahora);
+          const hecho = await ponerAlDiaEvento(conPlazo(deps, PLAZO.panel), ahora);
           const final = (await deps.base.leer({ id: c.reserva.id }))!;
           const marca = marcaDeCambio(deps, antes?.id ?? "nadie");
           if (final.reserva.asignacion === "asignada" && final.closer && final.closer.id !== antes?.id) {
             await encolarCloser(deps, "aviso_closer", final.reserva.id, final.closer, final.reserva.inicio, marca);
           }
           if (antes && antes.id !== final.closer?.id) await encolarCloser(deps, "cancelacion_closer", final.reserva.id, antes, final.reserva.inicio, marca, "Se la ha pasado a otra persona del equipo.");
-          return ok({ ok: hecho.hecho !== "error", resultado: hecho, error: hecho.error ?? null });
+          return ok({ ok: hecho.hecho !== "error", resultado: hecho, error: hecho.hecho === "error" ? sinGoogle(hecho.error) : (hecho.error ?? null) });
         }
         case "reserva_cambiar_hora": {
           const c = await reservaDe(b["id"]);
@@ -385,7 +418,7 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
           if (!cambio.ok) return ok({ ok: false, error: cambio.repetida ? "Esa persona ya tiene una llamada que se pisa con esa hora." : "La reserva ya no está activa." });
           deps.cache?.olvidar("ocupado|");
           const ahora = (await deps.base.leer({ id: c.reserva.id }))!;
-          const hecho = await ponerAlDiaEvento(deps, ahora);
+          const hecho = await ponerAlDiaEvento(conPlazo(deps, PLAZO.panel), ahora);
           const final = (await deps.base.leer({ id: c.reserva.id }))!;
           const marca = marcaDeCambio(deps, String(Date.parse(c.reserva.inicio)));
           if (Date.parse(c.reserva.inicio) !== inicio.getTime()) {
@@ -395,7 +428,7 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
             // La misma hora: no hay cambio que avisar, salvo a su persona si hasta ahora la llamada no estaba en su calendario.
             await encolarCloser(deps, "aviso_closer", final.reserva.id, final.closer, final.reserva.inicio, marca);
           }
-          return ok({ ok: hecho.hecho !== "error", resultado: hecho, error: hecho.error ?? null });
+          return ok({ ok: hecho.hecho !== "error", resultado: hecho, error: hecho.hecho === "error" ? sinGoogle(hecho.error) : (hecho.error ?? null) });
         }
         case "reserva_cancelar": {
           const c = await reservaDe(b["id"]);
@@ -452,6 +485,10 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
  */
 const marcaDeCambio = (deps: Pick<Deps, "ahora">, antes: string): string => `${antes}-${Math.floor(deps.ahora().getTime() / MINUTO)}`;
 
+/** El cambio está guardado y lo que falta es Google: la cola lo termina sola. */
+const sinGoogle = (motivo: string | undefined): string =>
+  `Guardado en la agenda, pero Google Calendar no lo ha apuntado todavía${motivo ? ` (${motivo.replace(/\.$/, "")})` : ""}. Se vuelve a intentar solo cada pocos minutos.`;
+
 /** El aviso para el panel si la zona horaria no existe; null si vale (o no viene: la base pone la suya). */
 function zonaMalaDe(zona: unknown): string | null {
   if (zona === undefined || zona === null || zona === "") return null;
@@ -464,98 +501,15 @@ export type OpcionesCorreos = OpcionesHttp & {
   /** La clave de AGENDA_CRON_CLAVE, para quien la puso a mano. Vacía, vale solo la que creó la base (supabase/cron.sql). */
   clave: string;
   cartero: Cartero | null;
-  /** Cuántos correos salen en cada vuelta. */
+  /** Cuántos correos se toman de una vez. */
   lote?: number;
+  /** Lo que dura una vuelta como mucho, en segundos (por defecto, 100). */
+  segundos?: number;
   /** Cómo está conectado Google Calendar, para la comprobación de calendarios con la clave de la cola. */
   forma?: "oauth" | "lovable" | null;
 };
 
-export type InformeCorreos = { tomados: number; enviados: number; saltados: number; errores: number };
-
-/** Envía los correos que ya tocan. Devuelve cuántos ha mandado, cuántos ya no valían y cuántos fallaron. */
-export async function enviarCorreos(deps: Deps, cartero: Cartero, lote = 50): Promise<InformeCorreos> {
-  const informe: InformeCorreos = { tomados: 0, enviados: 0, saltados: 0, errores: 0 };
-  const tomados = await deps.base.tomarCorreos(lote);
-  informe.tomados = tomados.length;
-  const ahora = deps.ahora();
-  for (const t of tomados) {
-    // Un correo que falla (una zona mala, un dato raro) se apunta con su error y no frena al resto de la cola.
-    try {
-      const c = t.contexto;
-      const plantilla = t.plantilla as NombrePlantilla;
-      if (!c || !NOMBRES_PLANTILLAS.includes(plantilla)) {
-        await deps.base.resultadoCorreo(t.id, "saltado", "La reserva ya no existe");
-        informe.saltados += 1;
-        continue;
-      }
-      const datos = t.datos as { inicio_programado?: string | null; closer_programado?: string | null; motivo?: string | null; closer_id?: string | null; antes?: string | null };
-      if (!sigueValiendo(plantilla, c.reserva, { ...datos, otra_futura: t.otra_futura }, ahora)) {
-        await deps.base.resultadoCorreo(t.id, "saltado", "La reserva cambió: este correo ya no vale");
-        informe.saltados += 1;
-        continue;
-      }
-      // A la persona del equipo: la que dice el correo (al pasar una llamada a otra, la de antes recibe su aviso).
-      let closer = c.closer;
-      if (t.para === "closer" && datos.closer_id && datos.closer_id !== c.closer?.id) {
-        closer = (await deps.base.rpc("agenda_closer", { id: datos.closer_id })) as Closer | null;
-      }
-      const para = t.para === "closer" ? closer?.email : c.reserva.email;
-      if (!para || para.endsWith("@invalid")) {
-        await deps.base.resultadoCorreo(t.id, "saltado", "Sin correo al que mandarlo");
-        informe.saltados += 1;
-        continue;
-      }
-      // Una zona guardada que no existe (a mano en la base) no puede impedir el correo: se usa la del evento.
-      const zonaEvento = zonaValida(c.evento.zona) ? c.evento.zona : "Europe/Madrid";
-      const sana = (z: string | null | undefined) => (zonaValida(z) ? z : null);
-      const evento = { ...c.evento, zona: zonaEvento };
-      const reserva = { ...c.reserva, zona: sana(c.reserva.zona) };
-      const aQuien = t.para === "closer" ? closer : c.closer;
-      const v = variablesDe({
-        reserva,
-        evento,
-        closer: aQuien ? { ...aQuien, zona: sana(aQuien.zona) ?? zonaEvento } : aQuien,
-        ajustes: c.ajustes,
-        enlaces: enlacesDe(deps, c.ajustes),
-        motivo: datos.motivo ?? null,
-        antes: datos.antes ?? null,
-      });
-      if (t.para === "closer" && closer) v["closer"] = closer.nombre;
-      const correo = componer(plantilla, v, c.evento.correos, c.evento.color);
-      if (!correo) {
-        await deps.base.resultadoCorreo(t.id, "saltado", "Plantilla apagada en este evento");
-        informe.saltados += 1;
-        continue;
-      }
-      try {
-        await cartero.enviar({
-          para,
-          nombre: t.para === "closer" ? closer?.nombre : c.reserva.nombre,
-          asunto: correo.asunto,
-          texto: correo.texto,
-          html: correo.html,
-          responderA: t.para === "persona" ? c.ajustes.responder_a : null,
-          clave: t.clave,
-        });
-        await deps.base.resultadoCorreo(t.id, "enviado");
-        informe.enviados += 1;
-      } catch (e) {
-        const motivo = e instanceof Error ? e.message : String(e);
-        // Un 4xx que no sea un tope (correo mal escrito, remitente sin verificar) no se arregla reintentando.
-        const reintentar = !/\b(400|401|403|404|422)\b/.test(motivo);
-        await deps.base.resultadoCorreo(t.id, "error", motivo, reintentar);
-        deps.log("[agenda] no se pudo enviar un correo", { correo: t.id, plantilla, motivo });
-        informe.errores += 1;
-      }
-    } catch (e) {
-      const motivo = e instanceof Error ? e.message : String(e);
-      await deps.base.resultadoCorreo(t.id, "error", motivo, true).catch(() => undefined);
-      deps.log("[agenda] no se pudo preparar un correo", { correo: t.id, plantilla: t.plantilla, motivo });
-      informe.errores += 1;
-    }
-  }
-  return informe;
-}
+export { enviarCorreos, type InformeCorreos } from "./cola.ts";
 
 /** La clave de la cabecera x-agenda-clave: la del secreto, si hay, o la que la propia base creó para pg_cron. */
 async function claveDeLaCola(deps: Deps, recibida: string, secreta: string): Promise<boolean> {
@@ -602,17 +556,11 @@ export function servidorCorreos(deps: Deps, o: OpcionesCorreos): (req: Request) 
         );
         return json(req, o, { ok: true, ...r, horas, dentro });
       }
-      // A la vez: la falta de proveedor de correo no para lo que se quedó a medias en Google.
-      const [informe, pendientes] = await Promise.all([
-        o.cartero ? enviarCorreos(deps, o.cartero, o.lote ?? 50) : null,
-        terminarPendientes(deps).catch((e) => {
-          deps.log("[agenda] error al terminar lo que quedó a medias", e instanceof Error ? e.message : String(e));
-          return null;
-        }),
-      ]);
+      // Sin proveedor de correo, la vuelta se da igual: lo que se quedó a medias en Google no espera por eso.
+      const { pendientes, calendarios, ...informe } = await darVuelta(deps, o.cartero, { ...(o.lote ? { lote: o.lote } : {}), ...(o.segundos ? { segundos: o.segundos } : {}) });
       if (deps.azar() < 0.05) await deps.base.rpc("agenda_limpiar", {});
-      if (!informe) return json(req, o, { ok: false, error: "Sin proveedor de correo: pon CORREO_PROVEEDOR y su clave (docs/05-correos.md).", pendientes }, 503);
-      return json(req, o, { ok: true, ...informe, pendientes });
+      if (!o.cartero) return json(req, o, { ok: false, error: "Sin proveedor de correo: pon CORREO_PROVEEDOR y su clave (docs/05-correos.md).", pendientes, calendarios }, 503);
+      return json(req, o, { ok: true, ...informe, pendientes, calendarios });
     } catch (e) {
       deps.log("[agenda] error en la cola de correos", e instanceof Error ? e.message : String(e));
       return json(req, o, { ok: false, error: "Error en la cola" }, 500);

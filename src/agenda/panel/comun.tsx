@@ -3,6 +3,7 @@ import { type ReactNode, useId, useMemo } from "react";
 import type { Franja } from "../../../supabase/functions/_compartido/disponibilidad.ts";
 import { lugarDeZona, PAISES } from "../../../supabase/functions/_compartido/paises.ts";
 import type { Ajustes, CloserConHorario, Evento } from "../../../supabase/functions/_compartido/tipos.ts";
+import type { Salud } from "../../../supabase/functions/_compartido/base.ts";
 import type { AgendaApi } from "../api.ts";
 
 export type EventoPanel = Evento & { closers: string[]; proximas: number };
@@ -16,6 +17,8 @@ export type DatosPanel = {
   equipo: CuentaPanel[];
   ajustes: Ajustes;
   cifras: { proximas: number; sin_closer: number; correos_error: number };
+  /** Lo que le falla a la agenda ahora mismo. Solo lo recibe quien es admin. */
+  salud?: Salud | null;
 };
 
 export type Contexto = {

@@ -60,6 +60,12 @@ export function origenPermitido(origen: string, patrones: string[]): boolean {
   return false;
 }
 
+/** Lo que sigue después de contestar. Supabase mantiene viva la función hasta que termina; en otro sitio, sigue mientras viva el proceso. */
+export function seguir(tarea: Promise<unknown>): void {
+  const nada = tarea.catch(() => undefined);
+  (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime?.waitUntil?.(nada);
+}
+
 /** Lo que dura entre peticiones en el mismo servidor: lo guardado de Google. Una sola por proceso. */
 const cache = new CacheAgenda();
 

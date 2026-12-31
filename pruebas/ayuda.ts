@@ -4,13 +4,14 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { baseAgenda, rpcSql, type Rpc } from "../supabase/functions/_compartido/base.ts";
 import { CacheAgenda } from "../supabase/functions/_compartido/cache.ts";
-import { ErrorGoogle, type EntradaLista, type EventoNuevo, type GoogleCalendar, type HuecosLeidos } from "../supabase/functions/_compartido/google.ts";
+import { ErrorGoogle, type EntradaLista, type EventoNuevo, type EventoTocado, type GoogleCalendar, type HuecosLeidos, PERMISO_RETIRADO } from "../supabase/functions/_compartido/google.ts";
 import { parecidoAlHueco } from "../supabase/functions/_compartido/huecos.ts";
 import type { Deps } from "../supabase/functions/_compartido/reservar.ts";
 
 export const MIGRACION_1 = readFileSync(new URL("../supabase/migrations/20261204000000_agenda.sql", import.meta.url), "utf8");
 export const MIGRACION_2 = readFileSync(new URL("../supabase/migrations/20261206000000_arreglos_revision.sql", import.meta.url), "utf8");
 export const MIGRACION_3 = readFileSync(new URL("../supabase/migrations/20261222000000_arreglos_diciembre.sql", import.meta.url), "utf8");
+export const MIGRACION_4 = readFileSync(new URL("../supabase/migrations/20261231000000_arreglos_mucha_gente.sql", import.meta.url), "utf8");
 
 /** El reloj de las pruebas: lunes 7 de diciembre de 2026, a las 8:00 de Madrid. */
 export const AHORA = new Date("2026-12-07T07:00:00Z");
@@ -21,11 +22,12 @@ export const AHORA = new Date("2026-12-07T07:00:00Z");
  */
 export const conReloj = (sql: string): string => sql.replace(/\bnow\(\)/g, "public.reloj_de_prueba()").replace(/\bcurrent_date\b/g, "public.reloj_de_prueba()::date");
 
-export async function baseDePrueba(ahora: Date = AHORA): Promise<{ pg: PGlite; rpc: Rpc }> {
+export async function baseDePrueba(ahora: Date = AHORA, atraso = 10 * 60_000): Promise<{ pg: PGlite; rpc: Rpc; reloj: () => Date; pasan: (minutos: number) => Promise<void> }> {
   const pg = new PGlite();
-  // Diez minutos antes que el código: un correo recién programado para «ahora» no sale hasta que la prueba lo dice.
-  const desfase = Date.now() - ahora.getTime() + 10 * 60_000;
-  await pg.exec(`create function public.reloj_de_prueba() returns timestamptz language sql stable as $$ select now() - interval '${desfase} milliseconds' $$;`);
+  // De serie, diez minutos antes que el código: un correo recién programado para «ahora» no sale hasta que la prueba lo dice.
+  let desfase = Date.now() - ahora.getTime() + atraso;
+  const ponerReloj = () => pg.exec(`create or replace function public.reloj_de_prueba() returns timestamptz language sql stable as $$ select transaction_timestamp() - interval '${desfase} milliseconds' $$;`);
+  await ponerReloj();
   // También las consultas sueltas de las pruebas («enviar_en = now()») van con ese reloj.
   const exec = pg.exec.bind(pg);
   const query = pg.query.bind(pg);
@@ -34,7 +36,17 @@ export async function baseDePrueba(ahora: Date = AHORA): Promise<{ pg: PGlite; r
   await pg.exec(MIGRACION_1);
   await pg.exec(MIGRACION_2);
   await pg.exec(MIGRACION_3);
-  return { pg, rpc: rpcSql((sql, params) => pg.query(sql, params) as Promise<{ rows: Record<string, unknown>[] }>) };
+  await pg.exec(MIGRACION_4);
+  return {
+    pg,
+    rpc: rpcSql((sql, params) => pg.query(sql, params) as Promise<{ rows: Record<string, unknown>[] }>),
+    /** La hora de la base, para que el código vaya con la misma: corre sola y se adelanta con `pasan`. */
+    reloj: () => new Date(Date.now() - desfase),
+    pasan: async (minutos: number) => {
+      desfase -= minutos * 60_000;
+      await ponerReloj();
+    },
+  };
 }
 
 export type EventoGoogle = EventoNuevo & { id: string; calendario: string; meet_url: string | null };
@@ -51,14 +63,73 @@ export class GoogleDeMentira implements GoogleCalendar {
   /** Calendarios cuyos eventos no se pueden leer, con su error. */
   fallarHuecos = new Map<string, { error: string; pasajero: boolean }>();
   calendarios: EntradaLista[] = [];
-  fallar: false | "todo" | "crear" | "borrar" = false;
-  llamadas = { lista: 0, ocupado: 0, huecos: 0, crear: 0, borrar: 0, mover: 0 };
+  /** «permiso»: la cuenta le ha retirado el permiso a la agenda. */
+  fallar: false | "todo" | "crear" | "borrar" | "permiso" = false;
+  /** Los eventos se crean, pero la sala de Meet tarda en estar. */
+  salaTarda = false;
+  llamadas = { lista: 0, ocupado: 0, huecos: 0, crear: 0, borrar: 0, mover: 0, cambios: 0 };
   borrados: string[] = [];
+  /** Lo que se ha tocado en Google Calendar, para `cambios`. */
+  private tocados = new Map<string, { calendario: string; borrado: boolean; tocado: number }>();
+  private respuestas = new Map<string, string>();
+  /** La hora de Google. */
+  reloj: () => number = () => AHORA.getTime();
 
   constructor(calendarios: string[] = []) {
     this.calendarios = calendarios.map((id, i) => ({ id, summary: id, primary: i === 0, accessRole: "writer" }));
   }
+  /** Su dueña arrastra una llamada a otra hora (o le cambia la duración), hace `hace` milisegundos. */
+  arrastrar(id: string, inicio: number, minutos = 45, hace = 5 * 60_000) {
+    const e = this.eventos.get(id)!;
+    e.inicio = new Date(inicio);
+    e.fin = new Date(inicio + minutos * 60_000);
+    this.tocar(id, e.calendario, false, hace);
+  }
+  /** Su dueña la borra de su calendario. */
+  tirar(id: string, hace = 5 * 60_000) {
+    const { calendario } = this.eventos.get(id)!;
+    this.eventos.delete(id);
+    this.tocar(id, calendario, true, hace);
+  }
+  /** Su dueña la pasa a otro calendario suyo: del de antes sale como borrada. */
+  pasarA(id: string, calendario: string) {
+    const e = this.eventos.get(id)!;
+    this.tocar(id, e.calendario, true, 5 * 60_000);
+    e.calendario = calendario;
+  }
+  /** Quien reservó contesta a la invitación. */
+  contestar(id: string, respuesta: string) {
+    this.respuestas.set(id, respuesta);
+    this.tocar(id, this.eventos.get(id)!.calendario, false, 0);
+  }
+  /** Cualquier otra cita que aparece en un calendario. */
+  apuntarCita(calendario: string, inicio: number, minutos: number) {
+    this.citas.push({ calendario, titulo: "Dentista", inicio, fin: inicio + minutos * 60_000 });
+    this.tocar(`cita${this.citas.length}`, calendario, false, 0);
+  }
+  private tocar(id: string, calendario: string, borrado: boolean, hace: number) {
+    this.tocados.set(id, { calendario, borrado, tocado: this.reloj() - hace });
+  }
+  async cambios(calendario: string, desde: Date): Promise<EventoTocado[]> {
+    this.llamadas.cambios += 1;
+    this.comprobar("todo");
+    return [...this.tocados]
+      .filter(([, t]) => t.calendario === calendario && t.tocado >= desde.getTime())
+      .map(([id, t]) => {
+        const e = t.borrado ? undefined : this.eventos.get(id);
+        const invitado = e?.invitado ? [{ email: e.invitado.email, respuesta: this.respuestas.get(id) ?? "needsAction" }] : [];
+        return { id, borrado: t.borrado, inicio: e?.inicio.getTime() ?? null, fin: e?.fin.getTime() ?? null, tocado: t.tocado, invitados: invitado };
+      });
+  }
+  async salaDe(_calendario: string, id: string) {
+    this.comprobar("todo");
+    const e = this.eventos.get(id);
+    if (!e || this.salaTarda) return null;
+    e.meet_url ??= `https://meet.google.com/${id.slice(2, 5)}-tard-${id.slice(9, 12)}`;
+    return e.meet_url;
+  }
   private comprobar(que: "todo" | "crear" | "borrar") {
+    if (this.fallar === "permiso") throw new ErrorGoogle("Google ha retirado el permiso (prueba)", 400, PERMISO_RETIRADO);
     if (this.fallar === "todo" || this.fallar === que) throw new ErrorGoogle("Google no contesta (prueba)", 503);
   }
   async lista() {
@@ -106,7 +177,7 @@ export class GoogleDeMentira implements GoogleCalendar {
     const id = `ev${e.peticion.replace(/-/g, "")}`;
     const ya = this.eventos.get(id);
     if (ya) return { id, meet_url: ya.meet_url };
-    const meet_url = e.meet ? `https://meet.google.com/${id.slice(2, 5)}-${id.slice(5, 9)}-${id.slice(9, 12)}` : null;
+    const meet_url = e.meet && !this.salaTarda ? `https://meet.google.com/${id.slice(2, 5)}-${id.slice(5, 9)}-${id.slice(9, 12)}` : null;
     this.eventos.set(id, { ...e, id, calendario, meet_url });
     return { id, meet_url };
   }
@@ -116,8 +187,9 @@ export class GoogleDeMentira implements GoogleCalendar {
     if (!this.eventos.delete(id)) throw new ErrorGoogle("No existe", 410);
     this.borrados.push(id);
   }
-  async inicioEvento(_calendario: string, id: string) {
-    return this.eventos.get(id)?.inicio.getTime() ?? null;
+  async inicioEvento(calendario: string, id: string) {
+    const e = this.eventos.get(id);
+    return e && e.calendario.toLowerCase() === calendario.toLowerCase() ? e.inicio.getTime() : null;
   }
   async moverEvento(_calendario: string, id: string, inicio: Date, fin: Date, _zona?: string, _avisar?: boolean, descripcion?: string) {
     this.llamadas.mover += 1;

@@ -111,7 +111,7 @@ export function ReservaLlamada(p: PropsReserva) {
   const t = { ...TEXTOS, ...p.textos };
   const [horas, setHoras] = useState<Horas | null>(null);
   // «red»: no se ha podido hablar con el servidor. «calendario»: contesta, pero Google no le deja leer las horas.
-  const [fallo, setFallo] = useState<"red" | "calendario" | null>(null);
+  const [fallo, setFallo] = useState<{ que: "red" | "calendario" } | null>(null);
   const [zona, setZona] = useState<string>(() => p.cambiar?.zona ?? zonaDelNavegador() ?? "Europe/Madrid");
   const [dia, setDia] = useState<string | null>(null);
   const [mes, setMes] = useState<{ anio: number; mes: number } | null>(null);
@@ -141,12 +141,19 @@ export function ReservaLlamada(p: PropsReserva) {
   const pasoActual = useRef<Paso>(paso);
   pasoActual.current = paso;
 
+  // Con varias peticiones en camino, una respuesta vieja puede llegar después de otra más nueva: esa no se pinta.
+  const pedidas = useRef(0);
+  const pintada = useRef(0);
+
   const cargar = useCallback(async () => {
+    const esta = ++pedidas.current;
     const h = await p.api.horas(p.evento);
+    if (esta < pintada.current) return;
     if (!h.ok && h.motivo !== "no_existe" && h.motivo !== "cerrado") {
-      setFallo(h.motivo === "sin_calendario" ? "calendario" : "red");
+      setFallo({ que: h.motivo === "sin_calendario" ? "calendario" : "red" });
       return;
     }
+    pintada.current = esta;
     setFallo(null);
     setHoras(h);
     // La hora elegida ya no está: otra persona la acaba de reservar. No se mira mientras la propia reserva se confirma
@@ -163,7 +170,13 @@ export function ReservaLlamada(p: PropsReserva) {
   useEffect(() => {
     void cargar();
   }, [cargar]);
-  usarPulso(paso === "confirmada" ? null : p.pulso, () => void cargar());
+  usarPulso(p.pulso, () => void cargar(), { activo: paso !== "confirmada" });
+  // Si la primera carga falla, se vuelve a intentar sola: quien espera delante no tiene que pulsar nada.
+  useEffect(() => {
+    if (!fallo || horas?.ok) return;
+    const r = setTimeout(() => void cargar(), 5_000 + Math.random() * 5_000);
+    return () => clearTimeout(r);
+  }, [fallo, horas, cargar]);
 
   const evento: EventoPublico | null = horas?.ok ? horas.evento : (horas?.evento ?? null);
   const acento = evento?.color ?? undefined;
@@ -348,7 +361,7 @@ export function ReservaLlamada(p: PropsReserva) {
     } else if (r.motivo === "otra_reserva") {
       setAviso(t.otraReserva);
     } else if (r.motivo === "demasiadas") {
-      setAviso(r.por === "correo" ? t.demasiadasCorreo : t.demasiadas);
+      setAviso(r.por === "correo" ? t.demasiadasCorreo : r.por === "conexion" ? t.demasiadasConexion : t.demasiadas);
     } else if (r.motivo === "sin_calendario") {
       setAviso(t.sinCalendarioAlReservar);
     } else setAviso(sinRespuesta(r.motivo) ? t.sinRespuesta : t.errorReservar);
@@ -403,7 +416,7 @@ export function ReservaLlamada(p: PropsReserva) {
   if (fallo && !horas?.ok)
     return (
       <div className="agenda" ref={raiz}>
-        <p className="ag-estado">{fallo === "calendario" ? t.sinCalendario : t.errorRed}</p>
+        <p className="ag-estado">{fallo.que === "calendario" ? t.sinCalendario : t.errorRed}</p>
         <button className="ag-boton ag-secundario" onClick={() => void cargar()}>
           {t.reintentar}
         </button>

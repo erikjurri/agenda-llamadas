@@ -5,7 +5,7 @@ import { lugarDeZona } from "../../supabase/functions/_compartido/paises.ts";
 import { fechaEn, horaLocal } from "../../supabase/functions/_compartido/tiempo.ts";
 import { LIMITES } from "../../supabase/functions/_compartido/validar.ts";
 import type { AgendaApi, Gestion } from "./api.ts";
-import type { FuentePulso } from "./pulso.ts";
+import { type FuentePulso, usarPulso } from "./pulso.ts";
 import { ReservaLlamada } from "./ReservaLlamada.tsx";
 import { TEXTOS, type Textos } from "./textos.ts";
 
@@ -28,7 +28,11 @@ export function GestionarReserva(p: PropsGestionar) {
   const [enviando, setEnviando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
 
-  const cargar = useCallback(async () => setG(await p.api.gestion(p.token)), [p.api, p.token]);
+  const cargar = useCallback(async () => {
+    const n = await p.api.gestion(p.token);
+    // Un fallo al refrescarla no quita la llamada que ya está en pantalla.
+    setG((ya) => (!n.ok && n.motivo !== "no_existe" && ya?.ok ? ya : n));
+  }, [p.api, p.token]);
   const reintentar = () => {
     setG(null);
     void cargar();
@@ -36,6 +40,8 @@ export function GestionarReserva(p: PropsGestionar) {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+  // Si el equipo la cambia de hora o la cancela, la página abierta lo enseña sola.
+  usarPulso(p.pulso, () => void cargar());
 
   if (!g) return <div className="agenda">{<p className="ag-estado">{t.cargando}</p>}</div>;
   if (!g.ok) {
@@ -125,7 +131,7 @@ export function GestionarReserva(p: PropsGestionar) {
               </button>
             </div>
           )}
-          {modo === "cancelar" && (
+          {modo === "cancelar" && g.se_puede_cambiar && (
             <div className="ag-form">
               <div className="ag-campo">
                 <label htmlFor="ag-motivo">{t.motivo}</label>

@@ -33,6 +33,8 @@ export type Evento = {
   intervalo: number | null;
   antelacion_minutos: number;
   dias_vista: number;
+  /** Si los días de `dias_vista` se quedan casi sin horas, se abren los siguientes hasta estos. null: nunca. */
+  dias_vista_max?: number | null;
   desde: string | null;
   hasta: string | null;
   margen_antes: number;
@@ -108,6 +110,8 @@ export type DatosAgenda = {
   calendarios_equipo: string[];
   reservas: ReservaViva[];
   ajustes: Ajustes;
+  /** Sube cada vez que se libera o cambia algo en un calendario: lo guardado de Google con otra versión ya no vale. */
+  version?: number | string | null;
 };
 
 export type EstadoReserva = "reservada" | "cancelada";
@@ -132,6 +136,8 @@ export type Reserva = {
   google_calendario: string | null;
   asignacion: Asignacion | null;
   asignacion_error: string | null;
+  /** Lo que ha contestado quien reservó en la invitación de Google Calendar: accepted, declined, tentative o needsAction. */
+  respuesta_google?: string | null;
   gestion_token: string;
   es_prueba: boolean;
   origen: Record<string, string>;

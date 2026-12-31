@@ -71,6 +71,7 @@ export type CamposReserva = Partial<{
   google_calendario: string | null;
   asignacion: Asignacion | null;
   asignacion_error: string | null;
+  respuesta_google: string | null;
   estado: "reservada" | "cancelada";
   resultado: Resultado;
   inicio: string;
@@ -88,12 +89,35 @@ export type CorreoTomado = {
   para: "persona" | "closer";
   datos: { inicio_programado?: string | null; closer_programado?: string | null; motivo?: string | null };
   intentos: number;
+  creado_en?: string;
   contexto: ReservaConContexto | null;
   otra_futura: boolean;
 };
 
 /** Un evento de Google que ya no hace falta y no se pudo borrar: la cola lo vuelve a intentar. */
 export type EventoSobrante = { calendario: string; evento_google: string; avisar: boolean; reserva_id: string; inicio: string };
+
+/** Una reserva que no se terminó. `falta`: su evento de Google, el enlace de Meet o solo sus correos. */
+export type ReservaAMedias = ReservaConContexto & {
+  /** Todavía no se le ha programado la confirmación. */
+  sin_correos: boolean;
+  falta: "evento" | "enlace" | "correos";
+  /** Quien reservó ya ha recibido algún correo, sin el enlace de ahora. */
+  avisada_sin_enlace: boolean;
+};
+
+/** Un calendario que toca leer, con sus llamadas por venir tal como están en la base. */
+export type CalendarioPorLeer = {
+  calendario: string;
+  desde: string;
+  reservas: { id: string; google_evento_id: string; inicio: string; fin: string; email: string; respuesta_google: string | null }[];
+};
+
+/** Lo que tiene que seguir igual para que un cambio se guarde. Así dos cambios a la vez no se deshacen el uno al otro. */
+export type SiSigueIgual = { si_estado?: "reservada"; si_inicio?: string; si_evento?: string; /** Aunque se pise con otra llamada: lo ha decidido su dueña en su calendario. */ forzar?: boolean };
+
+/** Lo que le pasa a la agenda, para el panel y para quien la vigila. */
+export type Salud = { ok: boolean; problemas: { que: string; desde: string | null; texto: string }[] };
 
 /** Las funciones de la base que usan la reserva, la gestión y los correos. */
 export function baseAgenda(rpc: Rpc) {
@@ -109,6 +133,10 @@ export function baseAgenda(rpc: Rpc) {
     },
     async actualizar(id: string, campos: CamposReserva): Promise<void> {
       await rpc("agenda_reserva_actualizar", { id, campos });
+    },
+    /** Lo mismo, solo si la reserva sigue como estaba. false: ha cambiado entre medias y no se guarda nada. */
+    async cambiarSi(id: string, campos: CamposReserva, si: SiSigueIgual): Promise<boolean> {
+      return ((await rpc("agenda_reserva_actualizar", { id, campos, ...si })) as { ok?: boolean } | null)?.ok === true;
     },
     async leer(por: { id?: string; token?: string; clave_envio?: string }): Promise<ReservaConContexto | null> {
       return (await rpc("agenda_reserva_leer", por)) as ReservaConContexto | null;
@@ -126,9 +154,9 @@ export function baseAgenda(rpc: Rpc) {
     async tomarSobrantes(limite: number): Promise<EventoSobrante[]> {
       return ((await rpc("agenda_eventos_sobrantes_tomar", { limite })) ?? []) as EventoSobrante[];
     },
-    /** Las reservas que el servidor no llegó a terminar. `sin_correos`: todavía no se le ha programado la confirmación. */
-    async tomarAMedias(limite: number): Promise<(ReservaConContexto & { sin_correos: boolean })[]> {
-      return ((await rpc("agenda_reservas_a_medias", { limite })) ?? []) as (ReservaConContexto & { sin_correos: boolean })[];
+    /** Las reservas que el servidor no llegó a terminar o a las que les falta su evento o su enlace, y que ya toca retomar. */
+    async tomarAMedias(limite: number): Promise<ReservaAMedias[]> {
+      return ((await rpc("agenda_reservas_a_medias", { limite })) ?? []) as ReservaAMedias[];
     },
     /** Suma uno a un contador (o solo lo lee) y devuelve cuántos lleva en su ventana. */
     async contador(clave: string, segundos: number, sumar = true): Promise<number> {
@@ -143,6 +171,34 @@ export function baseAgenda(rpc: Rpc) {
     },
     async resultadoCorreo(id: string, estado: "enviado" | "saltado" | "error", error?: string | null, reintentar?: boolean): Promise<void> {
       await rpc("agenda_correos_resultado", { id, estado, error: error ?? null, reintentar: !!reintentar });
+    },
+    /** Devuelve a la cola correos que no se han llegado a intentar. Con `segundos`, para dentro de ese rato. */
+    async devolverCorreos(ids: string[], motivo: string, segundos?: number): Promise<void> {
+      if (ids.length) await rpc("agenda_correos_devolver", { ids, motivo, ...(segundos === undefined ? {} : { segundos }) });
+    },
+    /** La confirmación que esperaba el enlace de esa llamada sale ya. */
+    async liberarCorreos(reserva_id: string): Promise<void> {
+      await rpc("agenda_correos_liberar", { reserva_id });
+    },
+    /** El turno de la cola: una vuelta cada vez. false: la está dando otra. */
+    async turno(quien: string, segundos: number): Promise<boolean> {
+      return ((await rpc("agenda_cola_turno", { quien, segundos })) as { ok?: boolean } | null)?.ok === true;
+    },
+    async soltarTurno(quien: string): Promise<void> {
+      await rpc("agenda_cola_soltar", { quien });
+    },
+    /** Apunta lo que le pasa al correo o a Google. null: vuelve a ir bien. */
+    async apuntarCola(p: { correo?: { tipo: "tope" | "permiso"; motivo: string; segundos: number } | null; google?: { tipo: "pasajero" | "permiso"; motivo: string } | null }): Promise<void> {
+      await rpc("agenda_cola_apuntar", p);
+    },
+    async calendariosPorLeer(): Promise<CalendarioPorLeer[]> {
+      return ((await rpc("agenda_calendarios_por_leer", {})) ?? []) as CalendarioPorLeer[];
+    },
+    async calendarioLeido(p: { calendario: string; hasta?: string | null; pronto?: boolean; cambios?: boolean; problema?: string | null }): Promise<void> {
+      await rpc("agenda_calendario_leido", p);
+    },
+    async salud(): Promise<Salud> {
+      return (await rpc("agenda_salud", {})) as Salud;
     },
   };
 }

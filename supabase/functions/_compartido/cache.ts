@@ -18,6 +18,13 @@ export class CacheAgenda {
     for (const clave of [...this.guardado.keys()]) if (clave.startsWith(prefijo)) this.guardado.delete(clave);
   }
 
+  /** Lo más nuevo guardado con una clave que empieza así, si no pasa de `viejo`. Para cuando Google falla al mirarlo en el momento. */
+  reciente<T>(prefijo: string, viejo: number): T | null {
+    let mejor: { valor: unknown; en: number } | null = null;
+    for (const [clave, g] of this.guardado) if (clave.startsWith(prefijo) && this.reloj() - g.en < viejo && (!mejor || g.en >= mejor.en)) mejor = g;
+    return (mejor?.valor as T | undefined) ?? null;
+  }
+
   async pedir<T>(clave: string, vida: number, viejo: number, buscar: () => Promise<T>): Promise<T> {
     const ya = this.guardado.get(clave);
     if (ya && this.reloj() - ya.en < vida) return ya.valor as T;

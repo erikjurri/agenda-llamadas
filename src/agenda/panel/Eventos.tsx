@@ -8,6 +8,7 @@ import { resumenBasico, resumenCorreos, resumenDespues, resumenFormulario, resum
 const NOMBRE_PLANTILLA: Record<NombrePlantilla, string> = {
   confirmacion: "Confirmación",
   cambio: "Cambio de hora",
+  enlace: "Enlace de la videollamada, si Google tardó en darlo",
   recordatorio_24h: "Recordatorio del día antes",
   recordatorio_1h: "Recordatorio de una hora antes",
   cancelacion: "Cancelación",
@@ -113,6 +114,7 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
     intervalo: evento?.intervalo ? String(evento.intervalo) : "",
     antelacion_horas: String((evento?.antelacion_minutos ?? 240) / 60),
     dias_vista: evento?.dias_vista ?? 14,
+    dias_vista_max: evento?.dias_vista_max ? String(evento.dias_vista_max) : "",
     desde: aLocal(evento?.desde ?? null),
     hasta: aLocal(evento?.hasta ?? null),
     margen_antes: evento?.margen_antes ?? 0,
@@ -183,6 +185,7 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
         intervalo: e.intervalo,
         antelacion_minutos: Math.round(Number(e.antelacion_horas || 0) * 60),
         dias_vista: e.dias_vista,
+        dias_vista_max: e.dias_vista_max,
         desde: e.desde ? new Date(e.desde).toISOString() : "",
         hasta: e.hasta ? new Date(e.hasta).toISOString() : "",
         margen_antes: e.margen_antes,
@@ -289,6 +292,9 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
             </Campo>
             <Campo etiqueta="Días hacia delante" ayuda="Cuántos días se pueden reservar desde hoy.">
               <input type="number" min={1} max={365} value={e.dias_vista} onChange={(x) => poner({ dias_vista: Number(x.target.value) })} />
+            </Campo>
+            <Campo etiqueta="Si se llenan, hasta (días)" ayuda="Cuando en esos días ya caben menos de 6 llamadas más, se abre el siguiente, y así hasta este número. Vacío: no se abre ninguno más.">
+              <input type="number" min={e.dias_vista + 1} max={365} value={e.dias_vista_max} onChange={(x) => poner({ dias_vista_max: x.target.value })} />
             </Campo>
             <Campo etiqueta="Margen antes (minutos)" ayuda="Tiempo libre que necesita la persona antes de cada llamada.">
               <input type="number" min={0} max={240} step={5} value={e.margen_antes} onChange={(x) => poner({ margen_antes: Number(x.target.value) })} />
@@ -587,6 +593,8 @@ function variablesDeEjemplo(ctx: Contexto, e: { slug: string; nombre: string; an
     lugar_closer: `Enlace de la videollamada: ${meet}`,
     enlace_videollamada: meet,
     enlace_gestion: gestion,
+    dia: "Mañana",
+    falta: "una hora",
     enlace_reservar: `${ctx.urlReservar}/${e.slug || "llamada"}`,
     enlace_google_calendar: "https://calendar.google.com/calendar/render?action=TEMPLATE",
     enlace_ics: "https://tu-proyecto.supabase.co/functions/v1/agenda/ics?r=EJEMPLO",

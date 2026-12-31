@@ -101,6 +101,13 @@ export function PanelAgenda(p: PropsPanel) {
           </span>
         )}
       </div>
+      {(datos.salud?.problemas.length ?? 0) > 0 && (
+        <div className="agp-aviso agp-mal" role="alert">
+          {datos.salud!.problemas.map((x) => (
+            <p key={x.que + x.texto}>{x.texto}</p>
+          ))}
+        </div>
+      )}
       <div className="agp-pestanas" role="tablist">
         {pestanas.map(([k, t]) => (
           <button key={k} role="tab" aria-selected={pestana === k} onClick={() => setPestana(k)}>
@@ -158,8 +165,9 @@ function Reservas({ ctx, pulso }: { ctx: Contexto; pulso?: FuentePulso }) {
     const t = setTimeout(() => void cargar(), busca ? 300 : 0);
     return () => clearTimeout(t);
   }, [cargar, busca]);
-  // Una reserva nueva sale sola en la lista.
-  usarPulso(pulso, () => void cargar());
+  // Una reserva nueva sale sola en la lista, y las cifras y los avisos de arriba se ponen al día con ella.
+  const { recargar } = ctx;
+  usarPulso(pulso, () => void Promise.all([cargar(), recargar()]), { todo: true });
 
   const accion: Accion = async (nombre, datos, hecho) => {
     const r = await ctx.api.panel<{ error?: string }>(nombre, datos);
@@ -284,6 +292,12 @@ function FilaDeReserva(p: {
             </span>
           ) : (
             admin && (r.closer_nombre ?? "Sin nombre")
+          )}
+          {r.estado === "reservada" && !r.resultado && r.respuesta_google === "declined" && (
+            <>
+              <br />
+              <span className="agp-estado agp-mal">Dice que no puede venir</span>
+            </>
           )}
           {r.resultado && (
             <>

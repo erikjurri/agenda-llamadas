@@ -6,15 +6,16 @@
 //   · Con un interrogante, {{con_closer?}}, la variable vacía se quita y la línea se queda.
 // Cada evento puede cambiar el asunto y el texto de cada plantilla, o apagarla, desde el panel (docs/05-correos.md).
 import { cuandoEn, enlacesCalendario } from "./calendario.ts";
-import { transporteOAuth, type Transporte } from "./google.ts";
+import { ErrorGoogle, transporteOAuth, type Transporte } from "./google.ts";
 import { lugarDeZona } from "./paises.ts";
-import { conSuArticulo, fechaEn, HORA, horaLocal, MINUTO } from "./tiempo.ts";
+import { conSuArticulo, diaMas, fechaEn, fechaLocal, HORA, horaLocal, MINUTO } from "./tiempo.ts";
 import type { Ajustes, Closer, Evento, PlantillaEditada, Reserva } from "./tipos.ts";
 import { lineasRespuestas } from "./validar.ts";
 
 export type NombrePlantilla =
   | "confirmacion"
   | "cambio"
+  | "enlace"
   | "recordatorio_24h"
   | "recordatorio_1h"
   | "cancelacion"
@@ -29,6 +30,7 @@ export type Plantilla = { asunto: string; texto: string };
 export const DESCRIPCION_PLANTILLAS: Record<NombrePlantilla, { para: "persona" | "closer"; cuando: string }> = {
   confirmacion: { para: "persona", cuando: "Al reservar." },
   cambio: { para: "persona", cuando: "Al cambiar la llamada de hora, desde su enlace o desde el panel." },
+  enlace: { para: "persona", cuando: "Solo si la confirmación salió sin el enlace de la videollamada, porque Google tardó en darlo: en cuanto está listo." },
   recordatorio_24h: { para: "persona", cuando: "24 horas antes, si reservó con más de un día de margen." },
   recordatorio_1h: { para: "persona", cuando: "1 hora antes, si reservó con más de una hora y diez minutos de margen." },
   cancelacion: { para: "persona", cuando: "Al cancelar la llamada, la cancele quien la cancele." },
@@ -80,12 +82,27 @@ export const PLANTILLAS: Record<NombrePlantilla, Plantilla> = {
       "{{firma}}",
     ].join("\n"),
   },
-  recordatorio_24h: {
-    asunto: "Mañana a las {{hora}} tienes tu llamada",
+  enlace: {
+    asunto: "El enlace de tu llamada del {{fecha}}",
     texto: [
       "Hola, {{nombre}}:",
       "",
-      "Mañana, {{fecha}}, a las {{hora}} ({{zona}}), tienes tu llamada{{con_closer?}}.",
+      "Ya está listo el enlace de tu llamada del {{cuando}}.",
+      "",
+      "{{lugar}}",
+      "",
+      "Si al final no puedes a esa hora, cámbiala o cancélala aquí:",
+      "[Cambiar o cancelar mi llamada]({{enlace_gestion}})",
+      "",
+      "{{firma}}",
+    ].join("\n"),
+  },
+  recordatorio_24h: {
+    asunto: "{{dia}} a las {{hora}} tienes tu llamada",
+    texto: [
+      "Hola, {{nombre}}:",
+      "",
+      "{{dia}}, {{fecha}}, a las {{hora}} ({{zona}}), tienes tu llamada{{con_closer?}}.",
       "",
       "{{lugar}}",
       "",
@@ -96,11 +113,11 @@ export const PLANTILLAS: Record<NombrePlantilla, Plantilla> = {
     ].join("\n"),
   },
   recordatorio_1h: {
-    asunto: "Tu llamada empieza dentro de una hora",
+    asunto: "Tu llamada empieza dentro de {{falta}}",
     texto: [
       "Hola, {{nombre}}:",
       "",
-      "Dentro de una hora, a las {{hora}} ({{zona}}), empieza tu llamada{{con_closer?}}.",
+      "Dentro de {{falta}}, a las {{hora}} ({{zona}}), empieza tu llamada{{con_closer?}}.",
       "",
       "{{lugar}}",
       "",
@@ -191,6 +208,8 @@ export const VARIABLES: Record<string, string> = {
   hora: "«18:00», en su zona.",
   hora_fin: "«18:45», en su zona.",
   zona: "«hora de España», su zona.",
+  dia: "«Hoy», «Mañana» o «Pasado mañana», según el día en que sale el correo.",
+  falta: "Lo que falta para la llamada cuando sale el correo: «una hora», «40 minutos».",
   cuando: "«jueves 4 de diciembre, de 18:00 a 18:45 (hora de España)».",
   fecha_closer: "La fecha en la zona de la persona del equipo.",
   hora_closer: "La hora en su zona.",
@@ -294,6 +313,22 @@ function textoLugar(evento: Evento, enlace: string, closer: string, telefono: st
   return "Te mandamos el enlace de la videollamada antes de empezar.";
 }
 
+/** «Hoy», «Mañana» o «Pasado mañana», en la zona de quien lo lee. Más lejos, la fecha. */
+function diaRelativo(inicio: Date, ahora: Date, zona: string): string {
+  const hoy = fechaLocal(ahora, zona);
+  const clave = fechaLocal(inicio, zona).clave;
+  const cerca = ["Hoy", "Mañana", "Pasado mañana"].find((_, n) => diaMas(hoy, n).clave === clave);
+  return cerca ?? `El ${fechaEn(inicio, zona)}`;
+}
+
+/** Lo que falta para la llamada, como se dice. Un recordatorio que sale tarde dice lo que falta en ese momento. */
+function loQueFalta(inicio: Date, ahora: Date): string {
+  const minutos = Math.round((inicio.getTime() - ahora.getTime()) / MINUTO);
+  if (minutos < 8) return "unos minutos";
+  if (minutos < 53) return `${Math.round(minutos / 5) * 5} minutos`;
+  return minutos < 90 ? "una hora" : `${Math.round(minutos / 60)} horas`;
+}
+
 /** Lo que escribe la persona no puede hacerse pasar por un enlace de la agenda: se rompe la forma [texto](dirección). */
 const sinEnlaces = (t: string): string => t.replace(/\]\(/g, "] (");
 
@@ -307,6 +342,8 @@ export function variablesDe(d: {
   motivo?: string | null;
   /** La hora que tenía antes, si ha cambiado. */
   antes?: string | null;
+  /** El momento en que sale el correo. */
+  ahora?: Date;
 }): Record<string, string> {
   const { reserva: r, evento, closer, ajustes, enlaces } = d;
   const zona = r.zona || evento.zona;
@@ -320,6 +357,7 @@ export function variablesDe(d: {
   const cal = enlacesCalendario({ titulo, inicio, fin, detalles, lugar: enlace || (evento.ubicacion === "presencial" ? evento.ubicacion_detalle : null) });
   const antes = d.antes && !Number.isNaN(Date.parse(d.antes)) ? new Date(d.antes) : null;
   const preguntas = lineasRespuestas(evento.preguntas, r.respuestas ?? {}, "\n").map(sinEnlaces);
+  const ahora = d.ahora ?? new Date();
   return {
     nombre: nombreDePila(r.nombre),
     nombre_completo: sinEnlaces(r.nombre.trim()),
@@ -334,6 +372,8 @@ export function variablesDe(d: {
     hora: horaLocal(inicio, zona),
     hora_fin: horaLocal(fin, zona),
     zona: `hora de ${lugarDeZona(zona)}`,
+    dia: diaRelativo(inicio, ahora, zona),
+    falta: loQueFalta(inicio, ahora),
     cuando: cuandoEn(inicio, fin, zona),
     fecha_closer: fechaEn(inicio, zonaCloser),
     hora_closer: horaLocal(inicio, zonaCloser),
@@ -444,8 +484,11 @@ export function sigueValiendo(
   switch (plantilla) {
     case "confirmacion":
     case "cambio":
+    case "enlace":
       return r.estado === "reservada" && misma && Date.parse(r.inicio) > ahora.getTime();
     case "recordatorio_24h":
+      // Si sale tan tarde que ya toca el de una hora antes, vale ese.
+      return r.estado === "reservada" && misma && Date.parse(r.inicio) > ahora.getTime() + 90 * MINUTO;
     case "recordatorio_1h":
       return r.estado === "reservada" && misma && Date.parse(r.inicio) > ahora.getTime();
     case "cambio_closer":
@@ -467,20 +510,83 @@ export type Envio = { para: string; nombre?: string | undefined; asunto: string;
 
 export interface Cartero {
   nombre: string;
+  /** Los milisegundos que tienen que pasar entre un correo y el siguiente para no llegar al tope de ritmo del proveedor. */
+  pausa?: number;
   enviar(e: Envio): Promise<void>;
+}
+
+/**
+ * Por qué no ha salido un correo, para que la cola sepa qué hacer:
+ *   «tope»        la cuenta no deja mandar más por ahora. Paran todos hasta `tras` y ninguno gasta intentos.
+ *   «permiso»     el proveedor no deja entrar (el permiso se retiró, la clave no vale). Paran todos y sale en los avisos del panel.
+ *   «pasajero»    el proveedor falla o no contesta. Se reintenta ese correo, cada vez más tarde.
+ *   «definitivo»  esa dirección o ese mensaje no valen. Reintentarlo no lo arregla.
+ */
+export type FalloCorreo = "tope" | "permiso" | "pasajero" | "definitivo";
+
+export class ErrorCorreo extends Error {
+  constructor(
+    message: string,
+    readonly tipo: FalloCorreo,
+    /** Con «tope» y «permiso», los milisegundos que hay que esperar. */
+    readonly tras: number | null = null,
+  ) {
+    super(message);
+    this.name = "ErrorCorreo";
+  }
+}
+
+/** El fallo de un cartero que no dice su tipo, por el código que lleva el mensaje. */
+export function tipoDeFallo(e: unknown): FalloCorreo {
+  if (e instanceof ErrorCorreo) return e.tipo;
+  const motivo = e instanceof Error ? e.message : String(e);
+  return /\b(400|401|403|404|422)\b/.test(motivo) ? "definitivo" : "pasajero";
+}
+
+const MINUTOS_PERMISO = 10;
+/** Lo que se espera a que un proveedor conteste. Sin esto, un correo colgado pararía la cola entera. */
+const TIEMPO_CORREO = 15_000;
+
+/** Una petición a un proveedor de correo, con su tiempo máximo. Un corte sale como fallo pasajero. */
+async function pedirCorreo(nombre: string, pedir: typeof fetch, url: string, init: RequestInit): Promise<Response> {
+  const corte = new AbortController();
+  const reloj = setTimeout(() => corte.abort(), TIEMPO_CORREO);
+  try {
+    return await pedir(url, { ...init, signal: corte.signal });
+  } catch (e) {
+    throw new ErrorCorreo(`${nombre} no contesta: ${corte.signal.aborted ? `más de ${TIEMPO_CORREO / 1000} s` : e instanceof Error ? e.message : String(e)}`, "pasajero");
+  } finally {
+    clearTimeout(reloj);
+  }
+}
+
+/** Lo que dice el proveedor que hay que esperar (Retry-After, en segundos), en milisegundos. */
+const esperaDe = (r: Response): number | null => {
+  const s = Number(r.headers.get("retry-after"));
+  return Number.isFinite(s) && s > 0 ? s * 1000 : null;
+};
+
+/** El error de Resend o de Brevo por su código. Un tope del día se reconoce por el texto; el de ritmo, por el 429. */
+async function errorDeProveedor(nombre: string, r: Response): Promise<ErrorCorreo> {
+  const cuerpo = (await r.text().catch(() => "")).slice(0, 300);
+  const texto = `${nombre} ${r.status}: ${cuerpo}`;
+  if (r.status === 429 || r.status === 402) return new ErrorCorreo(texto, "tope", esperaDe(r) ?? (/daily|monthly|quota|credit/i.test(cuerpo) ? HORA : 30_000));
+  if (r.status === 401 || r.status === 403) return new ErrorCorreo(texto, "permiso", MINUTOS_PERMISO * MINUTO);
+  return new ErrorCorreo(texto, r.status >= 500 || r.status === 408 ? "pasajero" : "definitivo");
 }
 
 /** Resend (resend.com): 3.000 correos al mes gratis. RESEND_API_KEY y un remitente de un dominio verificado. */
 export function carteroResend(clave: string, remitente: string, pedir: typeof fetch = fetch): Cartero {
   return {
     nombre: "resend",
+    pausa: 550,
     async enviar(e) {
-      const r = await pedir("https://api.resend.com/emails", {
+      const r = await pedirCorreo("Resend", pedir, "https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: `Bearer ${clave}`, "Content-Type": "application/json", "Idempotency-Key": e.clave.slice(0, 256) },
         body: JSON.stringify({ from: remitente, to: [e.para], subject: e.asunto, html: e.html, text: e.texto, ...(e.responderA ? { reply_to: e.responderA } : {}) }),
       });
-      if (!r.ok) throw new Error(`Resend ${r.status}: ${(await r.text().catch(() => "")).slice(0, 300)}`);
+      if (!r.ok) throw await errorDeProveedor("Resend", r);
     },
   };
 }
@@ -492,7 +598,7 @@ export function carteroBrevo(clave: string, remitente: string, pedir: typeof fet
   return {
     nombre: "brevo",
     async enviar(e) {
-      const r = await pedir("https://api.brevo.com/v3/smtp/email", {
+      const r = await pedirCorreo("Brevo", pedir, "https://api.brevo.com/v3/smtp/email", {
         method: "POST",
         headers: { "api-key": clave, "Content-Type": "application/json", accept: "application/json" },
         body: JSON.stringify({
@@ -505,7 +611,7 @@ export function carteroBrevo(clave: string, remitente: string, pedir: typeof fet
           headers: { "X-Mailin-custom": e.clave.slice(0, 200) },
         }),
       });
-      if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.text().catch(() => "")).slice(0, 300)}`);
+      if (!r.ok) throw await errorDeProveedor("Brevo", r);
     },
   };
 }
@@ -572,17 +678,27 @@ export function mensajeMime(e: Envio, remitente?: string | null): string {
   return lineas.join("\r\n");
 }
 
+/** Gmail deja mandar 60 correos por minuto a cada persona (6.000 unidades, y cada envío gasta 100): uno por segundo, con un pelo de margen. */
+export const PAUSA_GMAIL = 1_050;
+
 /**
  * Gmail: los correos salen desde la cuenta de Google conectada, sin dominio propio ni registros DNS. Unos 500 al día en
  * una cuenta de Gmail y 2.000 en Google Workspace. Dos formas: el conector «Gmail» de Lovable o el OAuth propio con el
  * permiso de enviar (docs/05-correos.md). Sin remitente, Gmail pone el nombre y la dirección de la cuenta.
  */
-export function carteroGmail(t: Transporte, remitente?: string | null, pedir: typeof fetch = fetch): Cartero {
+export function carteroGmail(t: Transporte, remitente?: string | null, pedir: typeof fetch = fetch, reloj: () => number = () => Date.now()): Cartero {
   return {
     nombre: "gmail",
+    pausa: PAUSA_GMAIL,
     async enviar(e) {
       const raw = base64Utf8(mensajeMime(e, remitente)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-      const mandar = async () => pedir(`${t.base}/users/me/messages/send`, { method: "POST", headers: await t.cabeceras(), body: JSON.stringify({ raw }) });
+      const cabeceras = () =>
+        t.cabeceras().catch((x: unknown) => {
+          const motivo = x instanceof Error ? x.message : String(x);
+          if (x instanceof ErrorGoogle && x.estado === 401) throw new ErrorCorreo(`Gmail 401: ${motivo}`, "permiso", MINUTOS_PERMISO * MINUTO);
+          throw new ErrorCorreo(motivo, "pasajero");
+        });
+      const mandar = async () => pedirCorreo("Gmail", pedir, `${t.base}/users/me/messages/send`, { method: "POST", headers: await cabeceras(), body: JSON.stringify({ raw }) });
       let r = await mandar();
       if (r.status === 401 && t.olvidarToken) {
         // El token de acceso caducó entre medias: se pide otro y se reintenta una vez.
@@ -590,19 +706,27 @@ export function carteroGmail(t: Transporte, remitente?: string | null, pedir: ty
         r = await mandar();
       }
       if (r.ok) return;
-      const cuerpo = (await r.text().catch(() => "")).slice(0, 300);
-      // Gmail contesta 403 también cuando se llega al tope de envíos de la cuenta. Ese se reintenta más tarde, como un
-      // 429; el texto no lleva el cuerpo, que repite el 403 y haría que la cola lo diera por perdido.
-      const tope = /rateLimitExceeded|dailyLimitExceeded|quotaExceeded|sending limit/i.exec(cuerpo);
-      if (r.status === 403 && tope) throw new Error(`Gmail 429: la cuenta llegó a su tope de envíos (${tope[0]})`);
-      throw new Error(`Gmail ${r.status}: ${cuerpo}`);
+      const cuerpo = (await r.text().catch(() => "")).slice(0, 600);
+      // Dos topes distintos, que Gmail contesta con un 429 o con un 403. El del día («Mail sending», unos 500 correos) dice a veces
+      // hasta qué hora hay que esperar; el de ritmo pasa en menos de un minuto.
+      const tope = /rateLimitExceeded|dailyLimitExceeded|quotaExceeded|sending limit|too many/i.exec(cuerpo);
+      if (r.status === 429 || (r.status === 403 && tope)) {
+        const hasta = Date.parse(/retry after (\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(cuerpo)?.[1] ?? "");
+        const delDia = !Number.isNaN(hasta) || /mail sending|dailyLimitExceeded|sending limit/i.test(cuerpo);
+        const tras = Number.isNaN(hasta) ? (esperaDe(r) ?? (delDia ? HORA : 30_000)) : Math.max(30_000, hasta - reloj());
+        throw new ErrorCorreo(`Gmail 429: la cuenta llegó a su tope de envíos${delDia ? " del día" : ""}${tope ? ` (${tope[0]})` : ""}`, "tope", tras);
+      }
+      const texto = `Gmail ${r.status}: ${cuerpo.slice(0, 300)}`;
+      if (r.status === 401 || r.status === 403 || /mail service not enabled|failedPrecondition/i.test(cuerpo)) throw new ErrorCorreo(texto, "permiso", MINUTOS_PERMISO * MINUTO);
+      throw new ErrorCorreo(texto, r.status >= 500 || r.status === 408 ? "pasajero" : "definitivo");
     },
   };
 }
 
 /**
  * Cómo llegar a Gmail según los secretos. Si el proyecto tiene el conector «Gmail» de Lovable, va por él. Si no, por el
- * OAuth propio, que necesita un GOOGLE_REFRESH_TOKEN sacado con el permiso de enviar (npm run token-google).
+ * OAuth propio, que necesita un GOOGLE_REFRESH_TOKEN_CORREO (o el mismo GOOGLE_REFRESH_TOKEN del calendario) sacado con el
+ * permiso de enviar (npm run token-google).
  */
 export function transporteGmailDeEntorno(env: Record<string, string | undefined>, pedir?: typeof fetch): Transporte | null {
   const lovable = env["LOVABLE_API_KEY"];
@@ -618,7 +742,9 @@ export function transporteGmailDeEntorno(env: Record<string, string | undefined>
   }
   const clientId = env["GOOGLE_CLIENT_ID"];
   const clientSecret = env["GOOGLE_CLIENT_SECRET"];
-  const refreshToken = env["GOOGLE_REFRESH_TOKEN"];
+  // Con un permiso aparte para los correos, el del calendario sigue vivo si la persona cambia la contraseña de su cuenta: Google
+  // retira en ese momento todos los permisos que incluyen Gmail.
+  const refreshToken = env["GOOGLE_REFRESH_TOKEN_CORREO"] || env["GOOGLE_REFRESH_TOKEN"];
   if (clientId && clientSecret && refreshToken) {
     const t = transporteOAuth({ clientId, clientSecret, refreshToken }, pedir);
     return { ...t, base: API_GMAIL };

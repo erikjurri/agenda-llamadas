@@ -5,15 +5,16 @@
 //   · Los correos no salen: se ven en http://localhost:5173/functions/v1/local/correos.
 //   · El aviso en directo va por EventSource en /functions/v1/pulso.
 // Entra al panel con admin@ejemplo.com (admin) o persona1@ejemplo.com (closer).
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { PGlite } from "@electric-sql/pglite";
 import { baseAgenda, rpcSql } from "../supabase/functions/_compartido/base.ts";
 import { CacheAgenda } from "../supabase/functions/_compartido/cache.ts";
+import { darVuelta } from "../supabase/functions/_compartido/cola.ts";
 import { carteroConsola, type Envio } from "../supabase/functions/_compartido/correos.ts";
 import { googleCalendar, transporteDeEntorno } from "../supabase/functions/_compartido/google.ts";
 import type { Deps } from "../supabase/functions/_compartido/reservar.ts";
-import { enviarCorreos, servidorCorreos, servidorPanel, servidorPublico } from "../supabase/functions/_compartido/servidor.ts";
+import { servidorCorreos, servidorPanel, servidorPublico } from "../supabase/functions/_compartido/servidor.ts";
 import { GoogleDeMentira, SEMANA_LABORAL } from "../pruebas/ayuda.ts";
 
 const PUERTO = Number(process.env["PUERTO"] ?? 8787);
@@ -29,9 +30,8 @@ if (existsSync(".env")) {
 
 mkdirSync(".local", { recursive: true });
 const pg = new PGlite(".local/datos");
-for (const migracion of ["20261204000000_agenda.sql", "20261206000000_arreglos_revision.sql", "20261222000000_arreglos_diciembre.sql"]) {
-  await pg.exec(readFileSync(new URL(`../supabase/migrations/${migracion}`, import.meta.url), "utf8"));
-}
+const migraciones = new URL("../supabase/migrations/", import.meta.url);
+for (const migracion of readdirSync(migraciones).filter((n) => n.endsWith(".sql")).sort()) await pg.exec(readFileSync(new URL(migracion, migraciones), "utf8"));
 const rpc = rpcSql((sql, params) => pg.query(sql, params) as Promise<{ rows: Record<string, unknown>[] }>);
 
 const transporte = transporteDeEntorno(process.env);
@@ -65,16 +65,16 @@ const correos = servidorCorreos(deps, { clave: "local", cartero });
 const oyentes = new Set<ServerResponse>();
 let ultimoPulso = 0;
 setInterval(async () => {
-  const r = await pg.query<{ n: number | null }>("select max(id)::int as n from agenda_pulso");
-  const n = r.rows[0]?.n ?? 0;
-  if (n !== ultimoPulso) {
-    ultimoPulso = n;
-    for (const o of oyentes) o.write(`data: ${n}\n\n`);
-  }
+  const { rows } = await pg.query<{ id: number; tabla: string }>("select id::int, tabla from agenda_pulso where id > $1 order by id", [ultimoPulso]);
+  if (!rows.length) return;
+  ultimoPulso = rows[rows.length - 1]!.id;
+  // Lo que solo le interesa al panel va marcado, como en Supabase con el filtro de Realtime.
+  const dato = rows.every((r) => r.tabla === "panel") ? "panel" : ultimoPulso;
+  for (const o of oyentes) o.write(`data: ${dato}\n\n`);
 }, 1000);
 
-// La cola de correos, cada 15 segundos (en Supabase la llama pg_cron cada minuto).
-setInterval(() => void enviarCorreos(deps, cartero).catch((e) => console.error("[correos]", e)), 15_000);
+// La cola, cada 15 segundos (en Supabase la llama pg_cron cada 20 si hay algo que hacer).
+setInterval(() => void darVuelta(deps, cartero).catch((e) => console.error("[cola]", e)), 15_000);
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://localhost:${PUERTO}`);

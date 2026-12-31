@@ -30,6 +30,7 @@ export function resumenHoras(e: {
   minutos: number;
   antelacion_horas: string;
   dias_vista: number;
+  dias_vista_max?: string;
   tope_dia: string;
   margen_antes: number;
   margen_despues: number;
@@ -42,6 +43,7 @@ export function resumenHoras(e: {
     `${e.minutos} min`,
     aviso > 0 ? `Aviso de ${String(aviso).replace(".", ",")} h` : "Sin aviso mínimo",
     e.dias_vista === 1 ? "Solo las próximas 24 horas" : `Próximos ${e.dias_vista} días`,
+    Number(e.dias_vista_max || 0) > e.dias_vista && `Hasta ${e.dias_vista_max} si se llenan`,
     e.tope_dia ? `Máximo ${e.tope_dia} al día` : "Sin máximo al día",
     margenes(e.margen_antes, e.margen_despues),
     `Hora de ${lugarDeZona(e.zona)}`,
