@@ -11,7 +11,7 @@ export type Pais = {
   zona: string;
   /** Otras zonas del país que valen igual para el aviso. */
   otras?: string[];
-  /** Cifras del número sin el prefijo: mínimo y máximo. */
+  /** Cifras del número sin el prefijo, móvil o fijo: mínimo y máximo. */
   cifras?: [number, number];
 };
 
@@ -21,11 +21,11 @@ export const PAISES: readonly Pais[] = [
   { codigo: "AR", nombre: "Argentina", prefijo: "+54", zona: "America/Argentina/Buenos_Aires", otras: ["America/Buenos_Aires", "America/Argentina/Cordoba", "America/Argentina/Mendoza", "America/Argentina/Salta", "America/Argentina/Tucuman", "America/Argentina/Ushuaia"], cifras: [10, 11] },
   { codigo: "CO", nombre: "Colombia", prefijo: "+57", zona: "America/Bogota", cifras: [10, 10] },
   { codigo: "CL", nombre: "Chile", prefijo: "+56", zona: "America/Santiago", otras: ["America/Punta_Arenas"], cifras: [9, 9] },
-  { codigo: "PE", nombre: "Perú", prefijo: "+51", zona: "America/Lima", cifras: [9, 9] },
+  { codigo: "PE", nombre: "Perú", prefijo: "+51", zona: "America/Lima", cifras: [8, 9] },
   { codigo: "VE", nombre: "Venezuela", prefijo: "+58", zona: "America/Caracas", cifras: [10, 10] },
-  { codigo: "EC", nombre: "Ecuador", prefijo: "+593", zona: "America/Guayaquil", cifras: [9, 9] },
+  { codigo: "EC", nombre: "Ecuador", prefijo: "+593", zona: "America/Guayaquil", cifras: [8, 9] },
   { codigo: "UY", nombre: "Uruguay", prefijo: "+598", zona: "America/Montevideo", cifras: [8, 9] },
-  { codigo: "PY", nombre: "Paraguay", prefijo: "+595", zona: "America/Asuncion", cifras: [9, 9] },
+  { codigo: "PY", nombre: "Paraguay", prefijo: "+595", zona: "America/Asuncion", cifras: [8, 9] },
   { codigo: "BO", nombre: "Bolivia", prefijo: "+591", zona: "America/La_Paz", cifras: [8, 8] },
   { codigo: "CR", nombre: "Costa Rica", prefijo: "+506", zona: "America/Costa_Rica", cifras: [8, 8] },
   { codigo: "DO", nombre: "República Dominicana", prefijo: "+1", zona: "America/Santo_Domingo", cifras: [10, 10] },
@@ -42,12 +42,12 @@ export const PAISES: readonly Pais[] = [
   { codigo: "PT", nombre: "Portugal", prefijo: "+351", zona: "Europe/Lisbon", otras: ["Atlantic/Madeira", "Atlantic/Azores"], cifras: [9, 9] },
   { codigo: "AD", nombre: "Andorra", prefijo: "+376", zona: "Europe/Andorra", cifras: [6, 9] },
   { codigo: "FR", nombre: "Francia", prefijo: "+33", zona: "Europe/Paris", cifras: [9, 9] },
-  { codigo: "IT", nombre: "Italia", prefijo: "+39", zona: "Europe/Rome", cifras: [9, 11] },
-  { codigo: "DE", nombre: "Alemania", prefijo: "+49", zona: "Europe/Berlin", cifras: [10, 12] },
-  { codigo: "GB", nombre: "Reino Unido", prefijo: "+44", zona: "Europe/London", cifras: [10, 10] },
-  { codigo: "IE", nombre: "Irlanda", prefijo: "+353", zona: "Europe/Dublin", cifras: [9, 9] },
+  { codigo: "IT", nombre: "Italia", prefijo: "+39", zona: "Europe/Rome", cifras: [8, 11] },
+  { codigo: "DE", nombre: "Alemania", prefijo: "+49", zona: "Europe/Berlin", cifras: [8, 12] },
+  { codigo: "GB", nombre: "Reino Unido", prefijo: "+44", zona: "Europe/London", cifras: [9, 10] },
+  { codigo: "IE", nombre: "Irlanda", prefijo: "+353", zona: "Europe/Dublin", cifras: [7, 9] },
   { codigo: "CH", nombre: "Suiza", prefijo: "+41", zona: "Europe/Zurich", cifras: [9, 9] },
-  { codigo: "BE", nombre: "Bélgica", prefijo: "+32", zona: "Europe/Brussels", cifras: [9, 9] },
+  { codigo: "BE", nombre: "Bélgica", prefijo: "+32", zona: "Europe/Brussels", cifras: [8, 9] },
   { codigo: "NL", nombre: "Países Bajos", prefijo: "+31", zona: "Europe/Amsterdam", cifras: [9, 9] },
 ];
 
@@ -65,6 +65,12 @@ export const paisDe = (codigo: string | null | undefined): Pais | null => PAISES
 
 /** El país más probable de un prefijo («+34»). Los que comparten prefijo (+1) devuelven el primero de la lista. */
 export const paisDePrefijo = (prefijo: string): Pais | null => PAISES.find((p) => p.prefijo === prefijo.trim()) ?? null;
+
+/**
+ * El prefijo con el que empieza un número escrito entero, sin el «+»: «46701234567» es del 46. Vale para cualquier país del mundo, esté o no en
+ * la lista: hay dos prefijos de una cifra, unos cuantos de dos, y todos los demás son de tres. null si no empieza por ninguno.
+ */
+export const codigoDePais = (cifras: string): string | null => /^(?:[17]|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]|[2-9]\d\d)/.exec(cifras)?.[0] ?? null;
 
 /** Cómo se nombra una zona en los textos: «España», «Colombia», «Canarias»… o la ciudad de su nombre. */
 export function lugarDeZona(zona: string): string {

@@ -139,6 +139,85 @@ describe("ReservaLlamada", () => {
     expect(screen.getByRole("heading", { name: "Elige un día" })).toBeTruthy();
   });
 
+  describe("el teléfono", () => {
+    const conTelefono = { ...EVENTO, telefono: "obligatorio" } as unknown as EventoPublico;
+    const abrir = async (datosIniciales?: Record<string, string>) => {
+      const reservar = vi.fn(async (_: { prefijo?: string; numero?: string }) => CONFIRMACION);
+      const horas = vi.fn(async (): Promise<Horas> => ({ ok: true, evento: conTelefono, dias: [{ dia: "2030-03-12", huecos: [H1] }] }));
+      render(<ReservaLlamada api={{ horas, reservar, ics: () => "#" } as unknown as AgendaApi} evento="diagnostico" {...(datosIniciales ? { datosIniciales } : {})} />);
+      fireEvent.click(await screen.findByRole("button", { name: "10:00" }));
+      fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+      const escribe = (campo: string, value: string) => fireEvent.change(screen.getByLabelText(campo), { target: { value } });
+      if (!datosIniciales) {
+        escribe("Nombre y apellidos", "Ana Pérez");
+        escribe("Correo electrónico", "ana@ejemplo.com");
+      }
+      const elegir = (pais: string) => escribe("Prefijo", (screen.getByRole("option", { name: new RegExp(`^${pais}`) }) as HTMLOptionElement).value);
+      const elegido = () => (screen.getByLabelText("Prefijo") as HTMLSelectElement).selectedOptions[0]!.textContent;
+      const confirmar = () => fireEvent.click(screen.getByRole("button", { name: "Confirmar la llamada" }));
+      const mandado = async () => {
+        expect(await screen.findByText("Llamada confirmada")).toBeTruthy();
+        const { prefijo, numero } = reservar.mock.calls[0]![0];
+        return [prefijo, numero];
+      };
+      return { reservar, escribe, elegir, elegido, confirmar, mandado };
+    };
+
+    it("al elegir Estados Unidos se queda en Estados Unidos, aunque su +1 sea también de otros países", async () => {
+      const x = await abrir();
+      for (const pais of ["Estados Unidos", "Puerto Rico", "República Dominicana", "México"]) {
+        x.elegir(pais);
+        expect(x.elegido()).toMatch(new RegExp(`^${pais}`));
+      }
+    });
+
+    it("con «Otro país» se escribe entero, y se dice si falta el +", async () => {
+      const x = await abrir();
+      x.elegir("Otro país");
+      expect((screen.getByLabelText("Número") as HTMLInputElement).placeholder).toBe("+46 70 123 45 67");
+      x.escribe("Número", "70 123 45 67");
+      x.confirmar();
+      expect(await screen.findByText(/con el prefijo de tu país delante, empezando por \+/)).toBeTruthy();
+      expect(x.reservar).not.toHaveBeenCalled();
+      x.escribe("Número", "+46 70 123 45 67");
+      x.confirmar();
+      expect(await x.mandado()).toEqual(["+46", "701234567"]);
+    });
+
+    it("un número con el prefijo de otro país delante vale tal cual, sin tocar el selector", async () => {
+      const x = await abrir();
+      x.escribe("Número", "(+52) 55 1234 5678");
+      x.confirmar();
+      expect(await x.mandado()).toEqual(["+52", "5512345678"]);
+    });
+
+    it("si le faltan cifras se dice cuántas tiene que tener, y no se manda", async () => {
+      const x = await abrir();
+      x.elegir("España");
+      x.escribe("Número", "600 11 22 3");
+      x.confirmar();
+      expect(await screen.findByText("Con el prefijo +34 el número tiene 9 cifras, y el tuyo tiene 8.")).toBeTruthy();
+      expect(x.reservar).not.toHaveBeenCalled();
+    });
+
+    it("quien ya lo escribió en la web no lo vuelve a escribir, sea del país que sea", async () => {
+      const x = await abrir({ nombre: "Ana Pérez", email: "ana@ejemplo.com", telefono: "+46701234567" });
+      expect(screen.queryByLabelText("Número")).toBeNull();
+      expect(screen.getByText("+46 701234567")).toBeTruthy();
+      x.confirmar();
+      expect(await x.mandado()).toEqual(["+46", "701234567"]);
+    });
+
+    it("si el que trae no sirve, se le pide", async () => {
+      const x = await abrir({ nombre: "Ana Pérez", email: "ana@ejemplo.com", telefono: "+34600112" });
+      expect((screen.getByLabelText("Número") as HTMLInputElement).value).toBe("600112");
+      expect(x.elegido()).toMatch(/^España/);
+      x.escribe("Número", "600112233");
+      x.confirmar();
+      expect(await x.mandado()).toEqual(["+34", "600112233"]);
+    });
+  });
+
   it("si el servidor no contesta, lo intenta otra vez solo, con la misma clave de envío", async () => {
     const reservar = vi.fn().mockResolvedValueOnce({ ok: false, motivo: "tiempo" }).mockResolvedValueOnce(CONFIRMACION);
     const api = { ...apiConHoras(), reservar, ics: () => "#" } as unknown as AgendaApi;

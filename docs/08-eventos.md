@@ -36,7 +36,7 @@ Se crean y se editan en Panel › **Eventos**. «Nuevo evento» abre el editor v
 | Campo | Qué hace | De serie |
 |---|---|---|
 | Dónde es la llamada | Google Meet (una sala por llamada), un enlace fijo (Zoom, Teams…), por teléfono (la persona del equipo llama al número que dejan) o en persona (una dirección). | Google Meet |
-| Teléfono en el formulario | Obligatorio, opcional o no se pide. Va con el prefijo del país, que sale elegido según la zona de quien reserva. | Obligatorio |
+| Teléfono en el formulario | Obligatorio, opcional o no se pide. Va con el prefijo del país, que sale elegido según la zona de quien reserva; si el suyo no está en la lista, elige «Otro país» y lo escribe entero. | Obligatorio |
 | Una llamada por persona | Si alguien reserva otra hora de este evento con el mismo correo, se cancela la que tenía por venir (y su evento de Google). | Sí |
 | Preguntas | Las del formulario: [09-preguntas.md](09-preguntas.md). | Ninguna |
 

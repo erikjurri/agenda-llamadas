@@ -28,6 +28,8 @@ export const TEXTOS = {
   telefonoOpcional: "Teléfono (opcional)",
   prefijo: "Prefijo",
   numero: "Número",
+  otroPais: "Otro país",
+  otroPaisEjemplo: "+46 70 123 45 67",
   otro: "Otro",
   otroCual: "Escribe cuál",
   obligatorio: "Obligatorio",

@@ -5,7 +5,9 @@ import { CacheAgenda, TopeMinuto } from "../supabase/functions/_compartido/cache
 import { enlacesCalendario, textoIcs } from "../supabase/functions/_compartido/calendario.ts";
 import { type Horario, libresPorHora, porDias, tramosDe } from "../supabase/functions/_compartido/disponibilidad.ts";
 import { aUtc, conSuArticulo, fechaLocal, horaLocal, minutosDe } from "../supabase/functions/_compartido/tiempo.ts";
-import { correoValido, numeroValido, prefijoValido, validarRespuestas } from "../supabase/functions/_compartido/validar.ts";
+import { PAISES } from "../supabase/functions/_compartido/paises.ts";
+import { correoValido, falloDelTelefono, LIMITES, numeroLimpio, numeroValido, partirTelefono, prefijoValido, telefonoCompleto, validarRespuestas } from "../supabase/functions/_compartido/validar.ts";
+import { enlaceWhatsapp } from "../src/agenda/panel/Ficha.tsx";
 
 describe("la hora como se escribe en cada país", () => {
   it("en España, de 0 a 24; en Latinoamérica, con am y pm", () => {
@@ -151,6 +153,81 @@ describe("el formulario", () => {
     expect(numeroValido("(55) 1234-5678")).toBe(true);
     expect(numeroValido("12345")).toBe(false);
     expect(numeroValido("600abc")).toBe(false);
+  });
+});
+
+describe("el teléfono", () => {
+  it("se guarda como hay que marcarlo desde fuera, se escriba como se escriba en cada país", () => {
+    const casos: [string, string, string][] = [
+      ["+34", "600 11 22 33", "+34 600112233"],
+      ["+34", "0034 600 112 233", "+34 600112233"],
+      ["+34", "34600112233", "+34 600112233"],
+      ["+52", "55 1234 5678", "+52 5512345678"],
+      ["+52", "044 55 1234 5678", "+52 5512345678"],
+      ["+52", "045 55 1234 5678", "+52 5512345678"],
+      ["+52", "01 55 1234 5678", "+52 5512345678"],
+      ["+52", "1 55 1234 5678", "+52 5512345678"],
+      ["+52", "52 1 55 1234 5678", "+52 5512345678"],
+      ["+54", "11 2345-6789", "+54 1123456789"],
+      ["+54", "011 15 2345-6789", "+54 91123456789"],
+      ["+54", "0351 15 234 5678", "+54 93512345678"],
+      ["+54", "9 11 2345 6789", "+54 91123456789"],
+      ["+58", "0412 345 6789", "+58 4123456789"],
+      ["+593", "099 123 4567", "+593 991234567"],
+      ["+598", "094 123 456", "+598 94123456"],
+      ["+44", "07123 456789", "+44 7123456789"],
+      ["+44", "(0)7123 456789", "+44 7123456789"],
+      ["+39", "06 1234 5678", "+39 0612345678"],
+      ["+1", "1 305 123 4567", "+1 3051234567"],
+      ["+46", "070 123 45 67", "+46 701234567"],
+    ];
+    for (const [prefijo, numero, sale] of casos) {
+      expect([prefijo, numero, falloDelTelefono(prefijo, numero)]).toEqual([prefijo, numero, null]);
+      expect(telefonoCompleto(prefijo, numero)).toBe(sale);
+      // Limpiarlo otra vez no cambia nada.
+      expect(numeroLimpio(prefijo, numeroLimpio(prefijo, numero))).toBe(numeroLimpio(prefijo, numero));
+      expect(telefonoCompleto(prefijo, numero).length).toBeLessThanOrEqual(LIMITES.telefono);
+    }
+  });
+
+  it("si le faltan o le sobran cifras, se dice cuántas tiene que tener", () => {
+    expect(falloDelTelefono("+34", "600 11 22 3")).toBe("Con el prefijo +34 el número tiene 9 cifras, y el tuyo tiene 8.");
+    expect(falloDelTelefono("+54", "15 2345 678")).toBe("Con el prefijo +54 el número tiene 10 o 11 cifras, y el tuyo tiene 9.");
+    expect(falloDelTelefono("+49", "1512345")).toBe("Con el prefijo +49 el número tiene de 8 a 12 cifras, y el tuyo tiene 7.");
+    expect(falloDelTelefono("", "600112233")).toMatch(/empezando por \+/);
+    expect(falloDelTelefono("34", "600112233")).toBe("Elige el prefijo de tu país.");
+    expect(falloDelTelefono("+34", "+34600112233")).toMatch(/sin el prefijo/);
+    // De un país que no está en la lista no se sabe cuántas tiene.
+    expect(falloDelTelefono("+46", "7012345")).toBeNull();
+    expect(falloDelTelefono("+46", "123")).toMatch(/de 6 a 15/);
+  });
+
+  it("escrito entero se parte en prefijo y número, también de un país que no está en la lista", () => {
+    expect(partirTelefono("+34 600 11 22 33")).toEqual({ prefijo: "+34", numero: "600112233" });
+    expect(partirTelefono(" (+34) 600-11-22-33")).toEqual({ prefijo: "+34", numero: "600112233" });
+    expect(partirTelefono("0034600112233")).toEqual({ prefijo: "+34", numero: "600112233" });
+    expect(partirTelefono("+595981234567")).toEqual({ prefijo: "+595", numero: "981234567" });
+    expect(partirTelefono("+18091234567")).toEqual({ prefijo: "+1", numero: "8091234567" });
+    expect(partirTelefono("+46701234567")).toEqual({ prefijo: "+46", numero: "701234567" });
+    expect(partirTelefono("+971501234567")).toEqual({ prefijo: "+971", numero: "501234567" });
+    expect(partirTelefono("+61412345678")).toEqual({ prefijo: "+61", numero: "412345678" });
+    expect(partirTelefono("600112233")).toEqual({ prefijo: "", numero: "600112233" });
+    for (const t of ["", "+", "+34", "hola", "+34 seis", "600112233 ext 4", "+0123456789"]) expect([t, partirTelefono(t)]).toEqual([t, null]);
+  });
+
+  it("cada país de la lista se reconoce por su prefijo, y ninguno se confunde con otro", () => {
+    for (const p of PAISES) {
+      const n = "7".repeat(p.cifras![0]);
+      expect([p.codigo, partirTelefono(`${p.prefijo}${n}`)?.prefijo]).toEqual([p.codigo, p.prefijo]);
+      expect([p.codigo, p.cifras![0] <= p.cifras![1]]).toEqual([p.codigo, true]);
+    }
+  });
+
+  it("el enlace de WhatsApp lleva el 9 de los móviles de Argentina", () => {
+    expect(enlaceWhatsapp("+54 1123456789")).toBe("https://wa.me/5491123456789");
+    expect(enlaceWhatsapp("+54 91123456789")).toBe("https://wa.me/5491123456789");
+    expect(enlaceWhatsapp("+34 600112233")).toBe("https://wa.me/34600112233");
+    expect(enlaceWhatsapp("0052 5512345678")).toBe("https://wa.me/525512345678");
   });
 });
 

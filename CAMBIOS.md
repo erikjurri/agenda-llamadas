@@ -25,6 +25,13 @@
 - En las reservas sale «Dice que no puede venir» cuando la persona rechaza la invitación de Google.
 - Las páginas de reservar, de gestionar y el panel se refrescan solas.
 
+### Teléfono
+
+- Vale el de cualquier país: el selector tiene «Otro país», para escribirlo entero con su prefijo, y distingue los países que comparten el +1.
+- Se guarda como se marca desde fuera, para que el enlace de WhatsApp y tu CRM lo encuentren: sin el 0 de delante, sin el 044, el 045, el 01 y el 1 de México, sin el 15 de Argentina y sin el prefijo repetido. El enlace de WhatsApp del panel pone el 9 de los móviles de Argentina.
+- Si le faltan o le sobran cifras para su país, se dice cuántas tiene que tener.
+- `datosIniciales` admite `telefono`, el número entero con su prefijo, en lugar de `prefijo` y `numero`.
+
 ### Cómo actualizar
 
 1. Trae los cambios con `git pull`. Si copiaste los archivos dentro de otro proyecto, vuelve a copiar `supabase/functions/`, `src/agenda/`, `public/agenda-incrustar.js` y la migración nueva, y conserva tu `src/agenda/conexion.ts`.

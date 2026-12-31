@@ -29,7 +29,7 @@ import { abreHueco, type AvisoHueco, avisosDeHuecos, type EventoHueco, unirTramo
 import { calendariosQueMiran, type EntradaLista, type GoogleCalendar, type HuecosLeidos, puedeCrearEventos } from "./google.ts";
 import { claveDiaEn, DIA, HORA, MAX_DIAS_VISTA, MINUTO, zonaValida } from "./tiempo.ts";
 import { type Ajustes, type Closer, type CloserConHorario, type DatosAgenda, type Evento, eventoPublico, type EventoPublico, type Reserva } from "./tipos.ts";
-import { correoValido, LIMITES, limpiarTexto, lineasRespuestas, numeroValido, prefijoValido, telefonoCompleto, validarRespuestas, claveSecreta } from "./validar.ts";
+import { correoValido, falloDelTelefono, LIMITES, limpiarTexto, lineasRespuestas, telefonoCompleto, validarRespuestas, claveSecreta } from "./validar.ts";
 
 export type Deps = {
   base: BaseAgenda;
@@ -449,8 +449,8 @@ export function comprobarDatos(evento: Evento, e: EntradaReserva, cambio?: { tel
   const numero = (e.numero ?? "").trim();
   const prefijo = (e.prefijo ?? "").trim();
   if (evento.telefono !== "no" && (numero || evento.telefono === "obligatorio")) {
-    if (!prefijoValido(prefijo)) errores["telefono"] = "Elige el prefijo de tu país.";
-    else if (!numeroValido(numero)) errores["telefono"] = "Revisa el número: de 6 a 15 cifras, sin el prefijo.";
+    const fallo = falloDelTelefono(prefijo, numero);
+    if (fallo) errores["telefono"] = fallo;
     else telefono = telefonoCompleto(prefijo, numero);
   }
   // Cambiar de hora no pide nada nuevo: si el teléfono pasó a ser obligatorio después de reservar, o el que había ya no

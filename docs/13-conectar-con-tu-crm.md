@@ -13,7 +13,7 @@ La tabla es `public.agenda_reservas`. Una fila es una llamada. Los campos que le
 | `id` | Identificador único de la reserva. Es la clave para no duplicar nada en el CRM. |
 | `estado` | `reservada` o `cancelada`. |
 | `resultado` | Vacío hasta que el equipo lo marca en el panel: `asistio` o `no_vino`. |
-| `nombre`, `email`, `telefono` | Los datos que escribió la persona. El correo ya viene en minúsculas. El teléfono puede estar vacío. |
+| `nombre`, `email`, `telefono` | Los datos que escribió la persona. El correo ya viene en minúsculas. El teléfono viene con su prefijo, un espacio y el número sin nada más (`+34 600112233`), y puede estar vacío. |
 | `inicio`, `fin` | La hora de la llamada, en UTC. Al enseñarla, conviértela a la zona de tu equipo. |
 | `evento_id` | El tipo de llamada. Su nombre está en `agenda_eventos.nombre`. |
 | `closer_id` | Quién la atiende. Su nombre está en `agenda_closers.nombre`. Se elige en el momento de reservar y cambia si la llamada pasa a otra persona del equipo. |

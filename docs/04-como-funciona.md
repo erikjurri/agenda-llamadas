@@ -47,7 +47,7 @@ Después se intenta guardar la reserva con la primera. Si la base dice que esa p
 
 1. Lee el evento, su equipo con los horarios, las reservas que ocupan horas y los ajustes, en una sola consulta (`agenda_datos`).
 2. Si el mismo envío del formulario ya hizo una reserva (la `clave_envio` que genera la página), devuelve esa misma: un doble clic o la red que reintenta dan una sola reserva.
-3. Comprueba los datos campo a campo (nombre, correo, prefijo y número, cada pregunta). Las reglas son las mismas en la página y en el servidor (`validar.ts`).
+3. Comprueba los datos campo a campo (nombre, correo, prefijo y número, cada pregunta). Las reglas son las mismas en la página y en el servidor (`validar.ts`). El teléfono se guarda como se marca desde fuera, sin lo que solo se marca dentro de cada país.
 4. Calcula quién está libre a esa hora **sin Google**, y solo a esos les mira Google **en ese momento**.
 5. Guarda la reserva con la persona elegida, marcada «asignando».
 6. Crea el evento en su Google Calendar con su Meet. Si sale bien, la reserva pasa a «asignada» con el enlace del Meet. Si Google falla o tarda, pasa a `sin_closer` con el error, quien reserva ve igualmente su confirmación y la cola termina el evento sola.

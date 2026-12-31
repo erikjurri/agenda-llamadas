@@ -3,10 +3,10 @@
 // Detalle de cada propiedad en docs/07-incrustar.md.
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { enlacesCalendario } from "../../supabase/functions/_compartido/calendario.ts";
-import { lugarDeZona, PAISES, paisDeZona } from "../../supabase/functions/_compartido/paises.ts";
+import { lugarDeZona, paisDe, paisDePrefijo, PAISES, paisDeZona } from "../../supabase/functions/_compartido/paises.ts";
 import { fechaEn, fechaLocal, horaEn, horaLocal, zonaValida } from "../../supabase/functions/_compartido/tiempo.ts";
 import type { EventoPublico, Pregunta } from "../../supabase/functions/_compartido/tipos.ts";
-import { correoValido, LIMITES, numeroValido, partirTelefono, prefijoValido, validarRespuestas } from "../../supabase/functions/_compartido/validar.ts";
+import { correoValido, falloDelTelefono, LIMITES, llevaPrefijo, numeroValido, partirTelefono, prefijoValido, validarRespuestas } from "../../supabase/functions/_compartido/validar.ts";
 import type { AgendaApi, Confirmacion, Horas } from "./api.ts";
 import { type FuentePulso, usarPulso } from "./pulso.ts";
 import { TEXTOS, type Textos } from "./textos.ts";
@@ -42,6 +42,8 @@ export type DatosIniciales = {
   /** «+34». Sin él, la página enseña el teléfono para que elija el país. */
   prefijo?: string | undefined;
   numero?: string | undefined;
+  /** El teléfono entero, con su prefijo («+34600112233»), en lugar de los dos de arriba. */
+  telefono?: string | undefined;
   /** Las respuestas, por el identificador de cada pregunta. */
   respuestas?: Record<string, string | string[]> | undefined;
 };
@@ -90,7 +92,7 @@ const NOMBRES_DIA = ["lunes", "martes", "miércoles", "jueves", "viernes", "sáb
 
 /** «+34 600 11 22 33» escrito entero en el campo del número: se separa el prefijo. */
 function conSuPrefijo<T extends { prefijo: string; numero: string }>(d: T): T {
-  if (!/^\s*(\+|00)/.test(d.numero)) return d;
+  if (!llevaPrefijo(d.numero)) return d;
   const t = partirTelefono(d.numero);
   return t?.prefijo ? { ...d, prefijo: t.prefijo, numero: t.numero } : d;
 }
@@ -121,7 +123,11 @@ export function ReservaLlamada(p: PropsReserva) {
   const [enviando, setEnviando] = useState(false);
   const [confirmada, setConfirmada] = useState<Confirmacion | null>(null);
   const [errores, setErrores] = useState<Record<string, string>>({});
-  const [datos, setDatos] = useState({ nombre: "", email: "", prefijo: paisDeZona(zona)?.prefijo ?? "+34", numero: "", trampa: "" });
+  // El país se guarda además del prefijo, porque varios comparten el +1.
+  const [datos, setDatos] = useState(() => {
+    const suyo = paisDeZona(zona) ?? PAISES[0]!;
+    return { nombre: "", email: "", pais: suyo.codigo, prefijo: suyo.prefijo, numero: "", trampa: "" };
+  });
   const [respuestas, setRespuestas] = useState<Record<string, string | string[]>>({});
   const [otros, setOtros] = useState<Record<string, string>>({});
   // Los campos que ya llegaron rellenos desde la web: no se enseñan, salvo que la persona pulse «Cambiar».
@@ -197,11 +203,13 @@ export function ReservaLlamada(p: PropsReserva) {
       nuevos.email = i.email;
       llenos.add("email");
     }
-    if (!datos.numero && i.numero && numeroValido(i.numero)) {
-      nuevos.numero = i.numero;
-      if (i.prefijo && prefijoValido(i.prefijo)) {
-        nuevos.prefijo = i.prefijo;
-        llenos.add("telefono");
+    const suyo = (i.telefono && partirTelefono(i.telefono)) || { prefijo: i.prefijo ?? "", numero: i.numero ?? "" };
+    if (!datos.numero && numeroValido(suyo.numero)) {
+      nuevos.numero = suyo.numero;
+      if (prefijoValido(suyo.prefijo)) {
+        nuevos.prefijo = suyo.prefijo;
+        // Solo se le ahorra el campo si con lo que trae se puede reservar.
+        if (!falloDelTelefono(suyo.prefijo, suyo.numero)) llenos.add("telefono");
       }
     }
     const buenas = validarRespuestas(evento.preguntas, i.respuestas ?? {}).respuestas;
@@ -377,10 +385,8 @@ export function ReservaLlamada(p: PropsReserva) {
     if (datos.nombre.trim().length < 2) err["nombre"] = "Escribe tu nombre.";
     if (!correoValido(datos.email)) err["email"] = "Revisa el correo: ahí te llega la confirmación.";
     const conTelefono = evento.telefono === "obligatorio" || (evento.telefono === "opcional" && tel.numero.trim());
-    if (conTelefono) {
-      if (!prefijoValido(tel.prefijo)) err["telefono"] = "Elige el prefijo de tu país.";
-      else if (!numeroValido(tel.numero)) err["telefono"] = "Revisa el número: de 6 a 15 cifras, sin el prefijo.";
-    }
+    const falloTel = conTelefono ? falloDelTelefono(tel.prefijo, tel.numero) : null;
+    if (falloTel) err["telefono"] = falloTel;
     const final = respuestasFinales(evento.preguntas, respuestas, otros);
     for (const [id, m] of Object.entries(validarRespuestas(evento.preguntas, final).errores)) err[`pregunta:${id}`] = m;
     setErrores(err);
@@ -405,6 +411,9 @@ export function ReservaLlamada(p: PropsReserva) {
   }
 
   const estilo = acento ? ({ "--ag-acento": acento } as React.CSSProperties) : undefined;
+  // El que ha elegido, si su prefijo sigue siendo ese; si no, el primero de la lista que lo tenga. Puede no estar en la lista.
+  const elegido = paisDe(datos.pais);
+  const elPais = elegido?.prefijo === datos.prefijo ? elegido : paisDePrefijo(datos.prefijo);
 
   if (!horas && !fallo)
     return (
@@ -559,12 +568,21 @@ export function ReservaLlamada(p: PropsReserva) {
               {ev.telefono !== "no" && !sabidos.has("telefono") && (
                 <Campo id="ag-numero" etiqueta={ev.telefono === "obligatorio" ? t.telefono : t.telefonoOpcional} error={errores["telefono"]}>
                   <div className="ag-telefono">
-                    <select aria-label={t.prefijo} value={datos.prefijo} onChange={(e) => setDatos({ ...datos, prefijo: e.target.value })}>
+                    <select
+                      aria-label={t.prefijo}
+                      value={elPais?.codigo ?? (datos.prefijo || "otro")}
+                      onChange={(e) => {
+                        const pa = paisDe(e.target.value);
+                        setDatos({ ...datos, pais: pa?.codigo ?? "", prefijo: pa?.prefijo ?? (e.target.value === "otro" ? "" : e.target.value) });
+                      }}
+                    >
                       {PAISES.map((pa) => (
-                        <option key={pa.codigo} value={pa.prefijo}>
+                        <option key={pa.codigo} value={pa.codigo}>
                           {pa.nombre} {pa.prefijo}
                         </option>
                       ))}
+                      {!elPais && datos.prefijo && <option value={datos.prefijo}>{datos.prefijo}</option>}
+                      <option value="otro">{t.otroPais}</option>
                     </select>
                     <input
                       id="ag-numero"
@@ -572,6 +590,7 @@ export function ReservaLlamada(p: PropsReserva) {
                       inputMode="tel"
                       autoComplete="tel-national"
                       aria-label={t.numero}
+                      placeholder={datos.prefijo ? undefined : t.otroPaisEjemplo}
                       value={datos.numero}
                       onChange={(e) => setDatos({ ...datos, numero: e.target.value })}
                       aria-invalid={!!errores["telefono"]}

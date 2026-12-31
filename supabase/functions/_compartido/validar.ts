@@ -1,6 +1,6 @@
 // Las reglas de lo que escribe quien reserva. Las mismas en la página y en el servidor: si la página dejara pasar algo
 // que el servidor rechaza, la persona solo vería «No hemos podido confirmar».
-import { PAISES } from "./paises.ts";
+import { codigoDePais, paisDePrefijo } from "./paises.ts";
 import type { Pregunta } from "./tipos.ts";
 
 export const LIMITES = { nombre: 120, email: 254, telefono: 20, respuestaCorta: 300, respuestaLarga: 2000, motivo: 500 } as const;
@@ -23,27 +23,63 @@ export function numeroValido(n: string): boolean {
   return cifras.length >= 6 && cifras.length <= 15;
 }
 
-/** Los prefijos de la lista, del más largo al más corto: «+595…» es Paraguay antes que cualquier otro que empiece igual. */
-export const PREFIJOS = [...new Set(PAISES.map((p) => p.prefijo))].sort((a, b) => b.length - a.length);
+/** Escrito con el prefijo delante: «+34 …», «(+34) …» o «0034…». */
+export const llevaPrefijo = (t: string): boolean => /^[\s(]*(\+|00)/.test(t);
 
 /**
- * Un teléfono escrito entero, partido en prefijo y número. Acepta «+34 600 11 22 33» y «0034600112233». Sin prefijo, lo deja
- * vacío en lugar de suponer un país. null si no es un teléfono o su prefijo no está en la lista de la página.
+ * Un teléfono escrito entero, partido en prefijo y número. Acepta «+34 600 11 22 33», «(+34) 600…» y «0034600112233», de cualquier país. Sin
+ * prefijo, lo deja vacío en lugar de suponer un país. null si no es un teléfono.
  */
 export function partirTelefono(t: string): { prefijo: string; numero: string } | null {
-  const limpio = t.trim();
-  if (!/^\+?[\d\s().-]+$/.test(limpio)) return null;
-  const cifras = limpio.replace(/\D/g, "");
-  const internacional = limpio.startsWith("+") ? cifras : cifras.startsWith("00") ? cifras.slice(2) : null;
-  if (internacional === null) return numeroValido(cifras) ? { prefijo: "", numero: cifras } : null;
-  const prefijo = PREFIJOS.find((p) => internacional.startsWith(p.slice(1)));
-  if (!prefijo) return null;
-  const numero = internacional.slice(prefijo.length - 1);
-  return numeroValido(numero) ? { prefijo, numero } : null;
+  if (!/^[\s(]*\+?[\d\s().-]+$/.test(t)) return null;
+  const cifras = t.replace(/\D/g, "");
+  if (!llevaPrefijo(t)) return numeroValido(cifras) ? { prefijo: "", numero: cifras } : null;
+  const internacional = cifras.replace(/^00/, "");
+  const codigo = codigoDePais(internacional);
+  if (!codigo) return null;
+  const numero = internacional.slice(codigo.length);
+  return numeroValido(numero) ? { prefijo: `+${codigo}`, numero } : null;
 }
 
-/** «+34 600 11 22 33» → «+34 600112233». */
-export const telefonoCompleto = (prefijo: string, numero: string): string => `${prefijo.trim()} ${numero.replace(/\D/g, "")}`;
+/** Los países en los que el 0 de delante es parte del número y también se marca desde fuera: Italia y algunos más. */
+const CON_SU_CERO = ["39", "378", "225", "241", "242"];
+
+/** Sin lo que solo se marca dentro del país: el 0 de delante; en México, el 01, el 044 y el 1 de antes; en Argentina, el 15. */
+function sinLoDeDentro(codigo: string, n: string): string {
+  if (codigo === "52") return n.replace(/^0*(?:1|44|45)?(?=[2-9]\d{9}$)/, "");
+  if (codigo === "54") return n.replace(/^0+/, "").replace(/^9?(11(?=15\d{8}$)|[23]\d\d(?=15\d{7}$)|[23]\d{3}(?=15\d{6}$))15/, "9$1");
+  return CON_SU_CERO.includes(codigo) ? n : n.replace(/^0+/, "");
+}
+
+/**
+ * El número como va detrás de su prefijo, para poder llamar y escribir por WhatsApp. Mucha gente lo escribe como lo marca en su país
+ * («0412…» en Venezuela, «044 55…» en México, «011 15…» en Argentina) o repite el prefijo, y así no se llega a nadie.
+ */
+export function numeroLimpio(prefijo: string, numero: string): string {
+  const codigo = prefijo.replace(/\D/g, "");
+  const [min, max] = paisDePrefijo(prefijo)?.cifras ?? [0, Infinity];
+  const n = sinLoDeDentro(codigo, numero.replace(/\D/g, ""));
+  const entero = n.replace(/^0+/, "");
+  if (n.length > max && entero.startsWith(codigo)) {
+    const sin = sinLoDeDentro(codigo, entero.slice(codigo.length));
+    if (sin.length >= min && sin.length <= max) return sin;
+  }
+  return n;
+}
+
+/** Lo que falla en un teléfono, dicho a quien lo escribe, o null si está bien. */
+export function falloDelTelefono(prefijo: string, numero: string): string | null {
+  if (!prefijo.trim()) return "Escribe tu número con el prefijo de tu país delante, empezando por +.";
+  if (!prefijoValido(prefijo)) return "Elige el prefijo de tu país.";
+  if (!numeroValido(numero)) return "Revisa el número: de 6 a 15 cifras, sin el prefijo.";
+  const [min, max] = paisDePrefijo(prefijo)?.cifras ?? [6, 15];
+  const tiene = numeroLimpio(prefijo, numero).length;
+  if (tiene >= min && tiene <= max) return null;
+  return `Con el prefijo ${prefijo.trim()} el número tiene ${min === max ? min : max - min === 1 ? `${min} o ${max}` : `de ${min} a ${max}`} cifras, y el tuyo tiene ${tiene}.`;
+}
+
+/** «+34» y «600 11 22 33» → «+34 600112233». */
+export const telefonoCompleto = (prefijo: string, numero: string): string => `${prefijo.trim()} ${numeroLimpio(prefijo, numero)}`;
 
 /** Un nombre limpio: sin espacios de más ni saltos de línea, y con un tope de largo. */
 export const limpiarTexto = (t: string, max: number): string => t.replace(/\s+/g, " ").trim().slice(0, max);

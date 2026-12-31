@@ -8,8 +8,8 @@ import { Campo, type Contexto, copiar } from "./comun.tsx";
 export type FilaReserva = Reserva & { evento_nombre: string; evento_slug: string; closer_nombre: string | null; enlace_gestion_token: string };
 export type Accion = (nombre: string, datos: Record<string, unknown>, hecho: string) => Promise<boolean>;
 
-/** El chat de WhatsApp de un teléfono con su prefijo. */
-export const enlaceWhatsapp = (telefono: string): string => `https://wa.me/${telefono.replace(/\D/g, "").replace(/^00/, "")}`;
+/** El enlace para escribirle por WhatsApp. A los móviles de Argentina les hace falta el 9 detrás del 54, y casi nadie lo escribe. */
+export const enlaceWhatsapp = (telefono: string): string => `https://wa.me/${telefono.replace(/\D/g, "").replace(/^00/, "").replace(/^54(?=(?:11|[23]\d)\d{8}$)/, "549")}`;
 
 /** De dónde llegó la persona, en palabras. Lo que no lo dice (la página de la agenda, los códigos de los anuncios) no se enseña. */
 export function deDondeLlega(origen: Record<string, string> | null | undefined): string | null {
