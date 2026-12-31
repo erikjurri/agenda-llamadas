@@ -22,6 +22,7 @@ import {
   horasLibres,
   nombreDeHueco,
   PLAZO,
+  liberarOtras,
   ponerAlDiaEvento,
   programarCorreos,
   reservar,
@@ -77,10 +78,10 @@ export function ipDe(req: Request): string {
   return req.headers.get("cf-connecting-ip") || f || req.headers.get("x-real-ip") || "sin-ip";
 }
 
-export async function cuerpoDe(req: Request): Promise<Record<string, unknown>> {
+export async function cuerpoDe(req: Request, tope = 20_000): Promise<Record<string, unknown>> {
   try {
     const t = await req.text();
-    if (t.length > 20_000) return {};
+    if (t.length > tope) return {};
     const v = JSON.parse(t || "{}");
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
   } catch {
@@ -168,7 +169,8 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
         const slug = url.searchParams.get("evento");
         if (!esSlug(slug)) return json(req, o, { ok: false, motivo: "no_existe" }, 404);
         empujar(false);
-        const h = await horasLibres(deps, slug);
+        const suya = url.searchParams.has("r") ? await leerPorToken(url.searchParams.get("r")) : null;
+        const h = await horasLibres(deps, slug, suya?.reserva.estado === "reservada" && suya.evento.slug === slug ? { cambiar: suya.reserva } : {});
         return json(req, o, h, h.ok ? 200 : h.motivo === "no_existe" ? 404 : h.motivo === "sin_calendario" ? 503 : 200);
       }
 
@@ -325,7 +327,7 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
     const email = typeof quien === "string" ? quien : quien.email;
     const rol = (await rpc("agenda_rol", { email, ...(typeof quien === "string" ? {} : { usuario_id: quien.usuario_id }) })) as Rol | null;
     if (!rol) return json(req, o, { ok: false, error: "Tu cuenta no está en el equipo de la agenda. Pide a una persona admin que te añada." }, 403);
-    const b = await cuerpoDe(req);
+    const b = await cuerpoDe(req, 200_000);
     const accion = texto(b["accion"], 40);
     if (rol.rol === "closer" && !SOLO_CLOSER.has(accion)) return json(req, o, { ok: false, error: "Eso solo lo puede hacer una persona admin." }, 403);
     const ok = (cuerpo: unknown) => json(req, o, cuerpo);
@@ -414,6 +416,7 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
           if (!c) return ok({ ok: false, error: "Esa reserva ya no existe." });
           const inicio = new Date(texto(b["inicio"], 40));
           if (Number.isNaN(inicio.getTime())) return ok({ ok: false, error: "Esa hora no es válida." });
+          if (inicio.getTime() <= deps.ahora().getTime()) return ok({ ok: false, error: "Esa hora ya ha pasado. Revisa el día y el año." });
           const fin = new Date(inicio.getTime() + c.evento.minutos * MINUTO);
           // «asignando» hasta que su evento esté a la hora nueva: si Google falla al moverlo, la cola lo vuelve a intentar.
           const horas = { inicio: inicio.toISOString(), fin: fin.toISOString() };
@@ -424,6 +427,7 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
           const cambio = (await rpc("agenda_reserva_actualizar", { id: c.reserva.id, si_estado: "reservada", campos: { ...horas, asignacion: "asignando" }, correos })) as { ok: boolean; repetida?: boolean };
           if (!cambio.ok) return ok({ ok: false, error: cambio.repetida ? "Esa persona ya tiene una llamada que se pisa con esa hora." : "La reserva ya no está activa." });
           deps.cache?.olvidar("ocupado|");
+          if (c.evento.una_por_persona) await liberarOtras(conPlazo(deps, PLAZO.borrar), c.evento, c.reserva.email, c.reserva.id);
           const ahora = (await deps.base.leer({ id: c.reserva.id }))!;
           const hecho = await ponerAlDiaEvento(conPlazo(deps, PLAZO.panel), ahora);
           const final = (await deps.base.leer({ id: c.reserva.id }))!;

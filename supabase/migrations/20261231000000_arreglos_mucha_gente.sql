@@ -78,22 +78,24 @@ begin
   return v;
 end $$;
 
--- Una llamada que se cancela mientras se estaba creando su evento: si el servidor se cortó justo después de crearlo, nadie apuntó que está
--- en el calendario. Su id se sabe (el de la reserva sin guiones, idEvento en google.ts), así que se manda borrar por si existe.
+-- Una llamada que se cancela, o que pasa a otra persona, mientras se estaba creando su evento: si el servidor se cortó justo después de
+-- crearlo, nadie apuntó que está en el calendario. Su id se sabe (el de la reserva sin guiones, idEvento en google.ts), así que se manda
+-- borrar por si existe.
 create or replace function public.agenda_evento_a_medias() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
   insert into public.agenda_eventos_por_borrar (calendario, evento_google, avisar, reserva_id, inicio, proximo)
   select k.calendario, replace(new.id::text, '-', ''), e.invitar_google, new.id, greatest(new.inicio, now() + interval '1 day'), now() + interval '2 minutes'
     from public.agenda_closers k, public.agenda_eventos e
-   where k.id = new.closer_id and k.calendario is not null and e.id = new.evento_id
+   where k.id = old.closer_id and k.calendario is not null and e.id = new.evento_id
+     and (new.estado = 'cancelada' or not exists (select 1 from public.agenda_closers n where n.id = new.closer_id and n.calendario = k.calendario))
   on conflict (calendario, evento_google) do nothing;
   return null;
 end $$;
 drop trigger if exists agenda_evento_a_medias on public.agenda_reservas;
 create trigger agenda_evento_a_medias after update on public.agenda_reservas
-  for each row when (old.estado = 'reservada' and new.estado = 'cancelada' and new.google_evento_id is null and new.closer_id is not null
-                     and new.asignacion in ('asignando', 'sin_closer'))
+  for each row when (old.estado = 'reservada' and old.closer_id is not null and old.google_evento_id is null and new.google_evento_id is null
+                     and old.asignacion in ('asignando', 'sin_closer') and (new.estado = 'cancelada' or new.closer_id is distinct from old.closer_id))
   execute function public.agenda_evento_a_medias();
 
 -- Las reservas canceladas que todavía conservan su evento dos minutos después: el servidor se cortó antes de borrarlo. En un cambio de hora,
@@ -453,6 +455,7 @@ end $$;
 -- Si su dueña arrastra una llamada en su calendario encima de otra, manda su calendario: la base lo guarda tal cual (`forzar`).
 create or replace function public.agenda_sin_solape() returns trigger
 language plpgsql security definer set search_path = public as $$
+declare v_tope integer; v_zona text;
 begin
   if new.closer_id is null or new.estado <> 'reservada' then return new; end if;
   if coalesce(current_setting('agenda.forzar', true), '') = '1' then return new; end if;
@@ -470,6 +473,22 @@ begin
         or (new.inicio - make_interval(mins => new.margen_antes) < o.fin and o.inicio < new.fin + make_interval(mins => new.margen_despues))
       )) then
     raise exception 'Esa persona ya tiene una llamada que se pisa con esta' using errcode = 'unique_violation';
+  end if;
+  -- El máximo al día se cuenta con el candado puesto: así no entran de más las que reservan a la vez.
+  if tg_op = 'INSERT' then
+    select k.tope_dia, k.zona into v_tope, v_zona from public.agenda_closers k where k.id = new.closer_id;
+    if v_tope > 0 and (select count(*) from public.agenda_reservas o where o.closer_id = new.closer_id and o.estado = 'reservada'
+         and (o.inicio at time zone v_zona)::date = (new.inicio at time zone v_zona)::date) >= v_tope then
+      raise exception 'Esa persona ha llegado a su máximo de llamadas de ese día' using errcode = 'unique_violation';
+    end if;
+    select e.tope_dia, e.zona into v_tope, v_zona from public.agenda_eventos e where e.id = new.evento_id;
+    if v_tope > 0 then
+      perform pg_advisory_xact_lock(hashtext('agenda_evento'), hashtext(new.evento_id::text));
+      if (select count(*) from public.agenda_reservas o where o.evento_id = new.evento_id and o.estado = 'reservada'
+           and (o.inicio at time zone v_zona)::date = (new.inicio at time zone v_zona)::date) >= v_tope then
+        raise exception 'El evento ha llegado a su máximo de llamadas de ese día' using errcode = 'unique_violation';
+      end if;
+    end if;
   end if;
   return new;
 end $$;
@@ -750,6 +769,32 @@ begin
   return jsonb_build_object('ok', true, 'id', v_id);
 end $$;
 
+-- Quién es la misma persona: mismo correo y, además, el mismo teléfono o el mismo nombre de pila. Quien reserva para una amiga con su propio
+-- correo, o escribe el de otra persona, no le quita la llamada que ya tenía.
+create or replace function public.agenda_de_pila(_nombre text) returns text
+language sql immutable set search_path = public as $$
+  select translate(lower(split_part(btrim(coalesce(_nombre, '')), ' ', 1)), 'áàäâãéèëêíìïîóòöôõúùüûñç', 'aaaaaeeeeiiiiooooouuuunc')
+$$;
+create or replace function public.agenda_liberar_otras(_p jsonb) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  n public.agenda_reservas;
+  v jsonb;
+begin
+  select * into n from public.agenda_reservas where id = (_p ->> 'nueva')::uuid;
+  if not found then return '[]'::jsonb; end if;
+  with fuera as (
+    update public.agenda_reservas r
+       set estado = 'cancelada', cancelada_en = now(), cancelada_por = 'nueva_reserva'
+     where r.evento_id = (_p ->> 'evento_id')::uuid and lower(r.email) = lower(btrim(_p ->> 'email'))
+       and r.estado = 'reservada' and r.id <> n.id and r.inicio > now()
+       and (r.creada_en, r.id) < (n.creada_en, n.id)
+       and (r.telefono is null or n.telefono is null or r.telefono = n.telefono or public.agenda_de_pila(r.nombre) = public.agenda_de_pila(n.nombre))
+    returning r.id, r.google_calendario, r.google_evento_id, r.closer_id, r.inicio)
+  select coalesce(jsonb_agg(to_jsonb(fuera)), '[]'::jsonb) into v from fuera;
+  return v;
+end $$;
+
 -- ───────────────────────── Permisos: solo el servidor ─────────────────────────
 
 alter table public.agenda_cola enable row level security;
@@ -768,7 +813,8 @@ begin
              'agenda_correos_encolar', 'agenda_correos_tomar', 'agenda_correos_devolver', 'agenda_correos_liberar', 'agenda_correos_resultado', 'agenda_calendarios_por_leer',
              'agenda_calendario_leido', 'agenda_sin_solape', 'agenda_reserva_actualizar', 'agenda_datos', 'agenda_evento_dias', 'agenda_hay_trabajo',
              'agenda_salud', 'agenda_pulso_latir', 'agenda_horas_cambian', 'agenda_evento_soltado', 'agenda_evento_sobrante_borrado',
-             'agenda_cola_llave', 'agenda_cada_cuanto', 'agenda_reserva_insertar', 'agenda_google_guardar', 'agenda_google_por_leer']) loop
+             'agenda_cola_llave', 'agenda_cada_cuanto', 'agenda_reserva_insertar', 'agenda_google_guardar', 'agenda_google_por_leer',
+             'agenda_de_pila', 'agenda_liberar_otras']) loop
     execute format('revoke all on function %s from public', f.firma);
     if con_roles then
       execute format('revoke all on function %s from anon, authenticated', f.firma);

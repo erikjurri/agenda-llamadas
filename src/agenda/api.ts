@@ -99,7 +99,10 @@ export function crearApi(o: OpcionesApi) {
         return { ok: false, motivo: pasoElTiempo ? "tiempo" : "red" } as T;
       }
       try {
-        return (await r.json()) as T;
+        const v = (await r.json()) as { ok?: unknown } | null;
+        // Sin «ok» no contesta la agenda, sino la plataforma: la reserva pudo guardarse.
+        if (typeof v?.ok !== "boolean") return { ok: false, motivo: r.status === 429 ? "demasiadas" : "error" } as T;
+        return v as T;
       } catch {
         return { ok: false, motivo: pasoElTiempo ? "tiempo" : r.status === 429 ? "demasiadas" : "error" } as T;
       }
@@ -111,7 +114,7 @@ export function crearApi(o: OpcionesApi) {
     pedir<T>(ruta, { method: "POST", headers: cabeceras({ "Content-Type": "application/json", ...extra }), body: JSON.stringify(cuerpo) });
 
   return {
-    horas: (evento: string) => pedir<Horas>(`/agenda/horas?evento=${encodeURIComponent(evento)}`, { headers: cabeceras() }),
+    horas: (evento: string, cambia?: string) => pedir<Horas>(`/agenda/horas?evento=${encodeURIComponent(evento)}${cambia ? `&r=${encodeURIComponent(cambia)}` : ""}`, { headers: cabeceras() }),
     reservar: (d: DatosReserva) => post<Confirmacion | Rechazo>("/agenda/reservar", d),
     gestion: (token: string) => pedir<Gestion>(`/agenda/gestionar?r=${encodeURIComponent(token)}`, { headers: cabeceras() }),
     cambiar: (token: string, inicio: string, zona: string, clave_envio: string) => post<Confirmacion | Rechazo>("/agenda/cambiar", { r: token, inicio, zona, clave_envio }),

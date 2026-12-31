@@ -22,6 +22,7 @@ Los correos enviados se guardan 180 días con su estado; después se borran solo
 - Al llevar a la página de gracias, la dirección lleva el evento, la hora y la zona, nunca el nombre, el correo ni el teléfono.
 - El aviso `agenda:reservada` a la página de fuera (cuando va incrustada) lleva el evento y la hora, sin datos de la persona.
 - El enlace del correo para cambiar o cancelar lleva solo la clave.
+- La confirmación sale de tu cuenta hacia el correo que escriba quien reserva, que puede ser el de otra persona. Por eso un nombre con un enlace no se acepta, y las direcciones web que lleven el nombre o las respuestas dejan de ser enlaces en lo que recibe.
 
 ## Contra el abuso
 

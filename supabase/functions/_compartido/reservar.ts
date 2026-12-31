@@ -29,7 +29,7 @@ import { abreHueco, type AvisoHueco, avisosDeHuecos, type EventoHueco, unirTramo
 import { calendariosQueMiran, type EntradaLista, type GoogleCalendar, type HuecosLeidos, puedeCrearEventos } from "./google.ts";
 import { claveDiaEn, DIA, HORA, MAX_DIAS_VISTA, MINUTO, zonaValida } from "./tiempo.ts";
 import { type Ajustes, type Closer, type CloserConHorario, type DatosAgenda, type Evento, eventoPublico, type EventoPublico, type Reserva } from "./tipos.ts";
-import { correoValido, falloDelTelefono, LIMITES, limpiarTexto, lineasRespuestas, telefonoCompleto, validarRespuestas, claveSecreta } from "./validar.ts";
+import { correoValido, falloDelTelefono, LIMITES, limpiarTexto, lineasRespuestas, nombreValido, sinDirecciones, telefonoCompleto, validarRespuestas, claveSecreta } from "./validar.ts";
 
 export type Deps = {
   base: BaseAgenda;
@@ -318,10 +318,11 @@ export type Horas =
   | { ok: false; motivo: "no_existe" | "cerrado" | "sin_calendario"; evento?: EventoPublico };
 
 /** Las horas que se ofrecen, agrupadas por día de la zona del evento. Sin datos del equipo ni de nadie. */
-export async function horasLibres(deps: Deps, slug: string, opciones: { sinCache?: boolean } = {}): Promise<Horas> {
+export async function horasLibres(deps: Deps, slug: string, opciones: { sinCache?: boolean; cambiar?: Reserva | null } = {}): Promise<Horas> {
   const d = await deps.base.datos(slug);
   if (!d) return { ok: false, motivo: "no_existe" };
-  if (!d.evento.activo) return { ok: false, motivo: "cerrado", evento: eventoPublico(d.evento) };
+  const suya = opciones.cambiar ?? null;
+  if (!d.evento.activo && !suya) return { ok: false, motivo: "cerrado", evento: eventoPublico(d.evento) };
   const ahora = deps.ahora();
   const nombreHueco = nombreDeHueco(d.ajustes);
   const evento = conSusDias(d.evento);
@@ -339,7 +340,10 @@ export async function horasLibres(deps: Deps, slug: string, opciones: { sinCache
   if (m.de_antes) deps.log("[agenda] Google no contesta: las horas salen con lo ocupado de hace un rato", m.de_antes);
   for (const [persona, motivo] of m.sinLeer) deps.log("[agenda] calendario sin leer: esa persona no recibe reservas", { persona, motivo });
   const equipo = d.equipo.filter((c) => !m.sinLeer.has(c.id)).map((c) => horarioDe(c, d.evento.zona, nombreHueco ? (m.huecos.get(c.id) ?? []).filter(abreHueco) : undefined));
-  const libres = diasQueSeAbren(d.evento, ahora, libresPorHora(evento, ahora, equipo, m.ocupado, d.reservas));
+  // En un cambio de hora, la llamada que se cambia no ocupa.
+  const ocupado = new Map(m.ocupado);
+  if (suya?.closer_id && ocupado.has(suya.closer_id)) ocupado.set(suya.closer_id, restarTramo(ocupado.get(suya.closer_id)!, { inicio: Date.parse(suya.inicio), fin: Date.parse(suya.fin) }));
+  const libres = diasQueSeAbren(d.evento, ahora, libresPorHora(evento, ahora, equipo, ocupado, suya ? d.reservas.filter((r) => r.id !== suya.id) : d.reservas));
   return { ok: true, evento: eventoPublico(d.evento), dias: porDias(libres, zonaValida(d.evento.zona) ? d.evento.zona : "Europe/Madrid") };
 }
 
@@ -442,7 +446,7 @@ export type ResultadoReserva =
 export function comprobarDatos(evento: Evento, e: EntradaReserva, cambio?: { telefono: string | null }): { ok: true; nombre: string; email: string; telefono: string | null; respuestas: Record<string, string | string[]> } | { ok: false; errores: Record<string, string> } {
   const errores: Record<string, string> = {};
   const nombre = limpiarTexto(e.nombre ?? "", LIMITES.nombre);
-  if (nombre.length < 2) errores["nombre"] = "Escribe tu nombre.";
+  if (!cambio && !nombreValido(nombre)) errores["nombre"] = "Escribe tu nombre.";
   const email = (e.email ?? "").trim().toLowerCase();
   if (!correoValido(email)) errores["email"] = "Revisa el correo: ahí te llega la confirmación.";
   let telefono: string | null = null;
@@ -465,17 +469,17 @@ export function comprobarDatos(evento: Evento, e: EntradaReserva, cambio?: { tel
   return { ok: true, nombre, email, telefono, respuestas: r.respuestas };
 }
 
-/** El texto del evento de Google: la hora en la zona de quien reserva, sus datos, sus respuestas y el enlace para cambiar. */
+/** El texto del evento de Google: la hora en la zona de quien reserva, sus datos, sus respuestas y el enlace para cambiar. En el panel y en el correo del equipo, lo que escribió sale entero. */
 export function descripcionEvento(r: Pick<Reserva, "inicio" | "fin" | "zona" | "nombre" | "email" | "telefono" | "respuestas">, evento: Evento, gestion: string | null): string {
   const zona = zonaValida(r.zona) ? r.zona : evento.zona;
   return [
     // Google enseña la hora en la zona de quien organiza: la primera línea, en la de la persona.
     lineaTuLlamada(r.inicio, r.fin, zona),
     "",
-    `Nombre: ${r.nombre}`,
+    `Nombre: ${sinDirecciones(r.nombre)}`,
     `Correo: ${r.email}`,
     r.telefono ? `Teléfono: ${r.telefono}` : "",
-    ...lineasRespuestas(evento.preguntas, r.respuestas ?? {}),
+    ...lineasRespuestas(evento.preguntas, r.respuestas ?? {}).map(sinDirecciones),
     gestion ? `\nCambiar de hora o cancelar: ${gestion}` : "",
   ]
     .filter((l, i) => l !== "" || i === 1)
@@ -582,7 +586,7 @@ export async function reservar(
 ): Promise<ResultadoReserva> {
   const d = await deps.base.datos(entrada.slug);
   if (!d) return { ok: false, motivo: "no_existe" };
-  if (!d.evento.activo) return { ok: false, motivo: "cerrado" };
+  if (!d.evento.activo && !cambiar) return { ok: false, motivo: "cerrado" };
   const ahora = deps.ahora();
 
   // El mismo envío dos veces: la reserva que ya se hizo.
@@ -722,7 +726,7 @@ export async function reservar(
       }
       if (!ev) {
         ev = await google.crearEvento(calendario, {
-          titulo: rellenar(d.evento.titulo_google, { evento: d.evento.nombre, nombre: limpio.nombre }).trim() || d.evento.nombre,
+          titulo: rellenar(d.evento.titulo_google, { evento: d.evento.nombre, nombre: sinDirecciones(limpio.nombre) }).trim() || d.evento.nombre,
           descripcion: descripcionEvento(filaParaGoogle, d.evento, gestion),
           inicio,
           fin,
@@ -758,7 +762,7 @@ export async function reservar(
   }
 
   // Una persona, una llamada: sus otras reservas por venir de este evento se cancelan.
-  if (d.evento.una_por_persona && !antes) await liberarOtras(conPlazo(deps, PLAZO.borrar), d.evento, limpio.email, id);
+  const quitadas = !d.evento.una_por_persona || (await liberarOtras(conPlazo(deps, PLAZO.borrar), d.evento, limpio.email, id));
   // La hora de antes vuelve a estar libre.
   if (antes) deps.cache?.olvidar("ocupado|");
 
@@ -768,6 +772,8 @@ export async function reservar(
   if (hecha.reserva.estado === "cancelada") return { ok: false, motivo: "otra_reserva" };
 
   // 5. Los correos. Al cambiar de hora, la persona de antes (si era otra) recibe el aviso de que esa llamada ya no es suya.
+  // Si la base falló al quitar las otras, sus correos se dejan sin programar: la cola retoma las dos cosas.
+  if (!quitadas) return confirmada(hecha);
   await programarCorreos(deps, antes ? "cambiada" : "reservada", hecha.reserva, hecha.closer, { antes });
   if (antes && antes.asignacion === "asignada" && antes.closer_id && antes.closer_id !== hecha.reserva.closer_id) {
     await avisarCloserDeCancelacion(deps, antes, cambiar?.closer ?? null, OTRA_PERSONA);
@@ -829,7 +835,7 @@ async function avisarCloserDeCancelacion(deps: Deps, r: Reserva, closer: Closer 
 }
 
 /** Cancela las otras reservas por venir de esa persona en ese evento, borra sus eventos y avisa a su persona del equipo. */
-async function liberarOtras(deps: Deps, evento: Pick<Evento, "id" | "invitar_google">, email: string, nueva: string): Promise<void> {
+export async function liberarOtras(deps: Deps, evento: Pick<Evento, "id" | "invitar_google">, email: string, nueva: string): Promise<boolean> {
   try {
     const fuera = await deps.base.liberarOtras(evento.id, email, nueva);
     for (const o of fuera) {
@@ -837,8 +843,10 @@ async function liberarOtras(deps: Deps, evento: Pick<Evento, "id" | "invitar_goo
       const c = await deps.base.leer({ id: o.id });
       if (c && c.reserva.asignacion === "asignada") await avisarCloserDeCancelacion(deps, c.reserva, c.closer, "Reservó otra hora.");
     }
+    return true;
   } catch (e) {
     deps.log("[agenda] no se pudieron liberar las otras reservas", { email: "(oculto)", e: motivoDe(e) });
+    return false;
   }
 }
 
@@ -887,7 +895,7 @@ export async function cancelar(deps: Deps, c: ReservaConContexto, quien: "person
   if (quien === "persona" && Date.parse(r.inicio) <= deps.ahora().getTime()) return { ok: false, motivo: "no_se_puede_cambiar" };
   const texto = motivo ? limpiarTexto(motivo, LIMITES.motivo) : null;
   // Los correos se guardan con la cancelación: aunque el servidor se corte justo después, los dos lados se enteran.
-  const correos = filasDeCorreo(deps, "cancelada", { ...r, estado: "cancelada", motivo_cancelacion: texto }, c.closer, { motivo: texto });
+  const correos = filasDeCorreo(deps, "cancelada", { ...r, estado: "cancelada", motivo_cancelacion: texto, asignacion: r.google_evento_id ? "asignada" : r.asignacion }, c.closer, { motivo: texto });
   if (!(await deps.base.cambiarSi(r.id, { estado: "cancelada", cancelada_por: quien, motivo_cancelacion: texto }, { si_estado: "reservada" }, correos))) return { ok: true };
   await soltarEvento(conPlazo(deps, PLAZO.borrar), r, c.evento.invitar_google);
   // Después de borrar su evento: si se olvidara antes, la siguiente visita volvería a guardar la hora como ocupada.
@@ -958,7 +966,7 @@ export async function ponerAlDiaEvento(deps: Deps, c: ReservaConContexto, opcion
   const calendario = closer.calendario;
   const crear = (peticion: string) =>
     google.crearEvento(calendario, {
-      titulo: rellenar(c.evento.titulo_google, { evento: c.evento.nombre, nombre: r.nombre }).trim() || c.evento.nombre,
+      titulo: rellenar(c.evento.titulo_google, { evento: c.evento.nombre, nombre: sinDirecciones(r.nombre) }).trim() || c.evento.nombre,
       descripcion: descripcionDe(deps, c),
       inicio,
       fin,
@@ -975,7 +983,7 @@ export async function ponerAlDiaEvento(deps: Deps, c: ReservaConContexto, opcion
     // Al retomarla, primero con el id de la reserva: si su evento se creó antes del corte, Google devuelve ese y no hay dos. Si
     // ese evento ya se borró, Google responde 409 y se crea otro.
     const ev =
-      opciones.retomar && !r.google_evento_id
+      !r.google_evento_id
         ? await crear(r.id).catch((e: unknown) => {
             if ((e as { estado?: number | null } | null)?.estado === 409) return crear(nueva);
             throw e;
@@ -1065,7 +1073,7 @@ async function retomar(deps: Deps, c: ReservaAMedias): Promise<boolean> {
     if (!meet_url) return false;
     await deps.base.actualizar(r.id, { meet_url });
   }
-  if (c.evento.una_por_persona && c.sin_correos && !r.reagendada_de) await liberarOtras(deps, c.evento, r.email, r.id);
+  if (c.evento.una_por_persona && c.sin_correos && !(await liberarOtras(deps, c.evento, r.email, r.id))) return false;
   const hecha = await deps.base.leer({ id: r.id });
   if (!hecha || hecha.reserva.estado !== "reservada" || hecha.reserva.asignacion === "asignando") return true;
   const asignada = hecha.reserva.asignacion === "asignada";

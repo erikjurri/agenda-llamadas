@@ -83,7 +83,21 @@ export function falloDelTelefono(prefijo: string, numero: string): string | null
 export const telefonoCompleto = (prefijo: string, numero: string): string => `${prefijo.trim()} ${numeroLimpio(prefijo, numero)}`;
 
 /** Un nombre limpio: sin espacios de más ni saltos de línea, y con un tope de largo. */
-export const limpiarTexto = (t: string, max: number): string => t.replace(/\s+/g, " ").trim().slice(0, max);
+export const limpiarTexto = (t: string, max: number): string => guardable(t.replace(/\s+/g, " ").trim().slice(0, max));
+
+/** Sin lo que Postgres no puede guardar: el carácter nulo y la mitad suelta de un emoji. */
+function guardable(t: string): string {
+  return t.replace(/[\p{Cs}\u0000]/gu, "");
+}
+
+/**
+ * Un nombre de persona: dos letras o más y sin direcciones web. La confirmación y la invitación salen de la cuenta del equipo hacia el
+ * correo que se ponga, así que un enlace escrito en el nombre le llegaría a cualquiera como si lo mandara el equipo.
+ */
+export const nombreValido = (t: string): boolean => t.trim().length >= 2 && !/https?:|www\.|\/\/|[[\]<>{}]/i.test(t);
+
+/** Lo que escribe quien reserva, para lo que le llega a esa persona: sin enlaces, sin etiquetas y sin direcciones que el correo convierta en enlace («premio.xyz»). */
+export const sinDirecciones = (t: string): string => t.replace(/(?:https?:\/\/|www\.)\S+/gi, "(enlace)").replace(/[<>]/g, "").replace(/\.(?=\p{L}{2})/gu, ". ");
 
 export type Respuestas = Record<string, string | string[]>;
 
@@ -107,7 +121,7 @@ export function validarRespuestas(preguntas: Pregunta[], entrada: unknown, opcio
       else if (p.obligatoria) errores[p.id] = "Elige al menos una opción.";
       continue;
     }
-    const texto = typeof v === "string" ? (p.tipo === "larga" ? v.trim().slice(0, LIMITES.respuestaLarga) : limpiarTexto(v, LIMITES.respuestaCorta + 6)) : "";
+    const texto = typeof v === "string" ? (p.tipo === "larga" ? guardable(v.trim().slice(0, LIMITES.respuestaLarga)) : limpiarTexto(v, LIMITES.respuestaCorta + 6)) : "";
     if (p.tipo === "una") {
       if (texto && (p.opciones.includes(texto) || otraValida(texto))) respuestas[p.id] = texto;
       else if (p.obligatoria || texto) errores[p.id] = "Elige una opción.";
@@ -134,7 +148,7 @@ export function origenDe(v: unknown): Record<string, string> {
   const origen: Record<string, string> = {};
   if (!v || typeof v !== "object") return origen;
   for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, 12)) {
-    if (/^[a-z_]{1,40}$/.test(k) && typeof x === "string") origen[k] = x.slice(0, 200);
+    if (/^[a-z_]{1,40}$/.test(k) && typeof x === "string") origen[k] = guardable(x.slice(0, 200));
   }
   return origen;
 }

@@ -180,6 +180,7 @@ describe("las plantillas", () => {
   it("el nombre de pila sale con la primera en mayúscula", () => {
     expect(nombreDePila("  ana maría lópez ")).toBe("Ana");
     expect(nombreDePila("ÁLVARO")).toBe("Álvaro");
+    expect(["ANA-MARÍA RUIZ", "j.carlos", "O'CONNOR", "mª josé", "عائشة محمد", "  "].map(nombreDePila)).toEqual(["Ana-María", "J.Carlos", "O'Connor", "Mª", "عائشة", ""]);
   });
 
   it("todas las plantillas por defecto se rellenan sin dejar ninguna variable sin resolver", () => {

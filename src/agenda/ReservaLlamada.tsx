@@ -6,7 +6,7 @@ import { enlacesCalendario, tituloLlamada } from "../../supabase/functions/_comp
 import { lugarDeZona, paisDe, paisDePrefijo, PAISES, paisDeZona } from "../../supabase/functions/_compartido/paises.ts";
 import { conSuArticulo, fechaEn, fechaLocal, horaEn, horaLocal, zonaValida } from "../../supabase/functions/_compartido/tiempo.ts";
 import type { EventoPublico, Pregunta } from "../../supabase/functions/_compartido/tipos.ts";
-import { correoValido, falloDelTelefono, LIMITES, llevaPrefijo, numeroValido, partirTelefono, prefijoValido, validarRespuestas } from "../../supabase/functions/_compartido/validar.ts";
+import { correoValido, falloDelTelefono, LIMITES, llevaPrefijo, nombreValido, numeroValido, partirTelefono, prefijoValido, validarRespuestas } from "../../supabase/functions/_compartido/validar.ts";
 import type { AgendaApi, Confirmacion, Horas } from "./api.ts";
 import { type FuentePulso, usarPulso } from "./pulso.ts";
 import { TEXTOS, type Textos } from "./textos.ts";
@@ -152,9 +152,11 @@ export function ReservaLlamada(p: PropsReserva) {
   const pedidas = useRef(0);
   const pintada = useRef(0);
 
+  // Al cambiar de hora se piden con la clave de su llamada, para que la que ya tiene no le tape las horas de al lado.
+  const suClave = p.cambiar?.token;
   const cargar = useCallback(async () => {
     const esta = ++pedidas.current;
-    const h = await p.api.horas(p.evento);
+    const h = await p.api.horas(p.evento, suClave);
     if (esta < pintada.current) return;
     if (!h.ok && h.motivo !== "no_existe" && h.motivo !== "cerrado") {
       setFallo({ que: h.motivo === "sin_calendario" ? "calendario" : "red" });
@@ -172,7 +174,7 @@ export function ReservaLlamada(p: PropsReserva) {
       setAviso(t.horaYaNo);
       setPaso((x) => (x === "datos" ? "elegir" : x));
     }
-  }, [p.api, p.evento, t.horaYaNo]);
+  }, [p.api, p.evento, suClave, t.horaYaNo]);
 
   useEffect(() => {
     void cargar();
@@ -196,7 +198,7 @@ export function ReservaLlamada(p: PropsReserva) {
     aplicados.current = i;
     const llenos = new Set<string>();
     const nuevos = { ...datos };
-    if (!datos.nombre && i.nombre && i.nombre.trim().length >= 2) {
+    if (!datos.nombre && i.nombre && nombreValido(i.nombre)) {
       nuevos.nombre = i.nombre;
       llenos.add("nombre");
     }
@@ -392,7 +394,7 @@ export function ReservaLlamada(p: PropsReserva) {
     const err: Record<string, string> = {};
     const tel = conSuPrefijo(datos);
     if (tel !== datos) setDatos(tel);
-    if (datos.nombre.trim().length < 2) err["nombre"] = "Escribe tu nombre.";
+    if (!nombreValido(datos.nombre)) err["nombre"] = "Escribe tu nombre.";
     if (!correoValido(datos.email)) err["email"] = "Revisa el correo: ahí te llega la confirmación.";
     const conTelefono = evento.telefono === "obligatorio" || (evento.telefono === "opcional" && tel.numero.trim());
     const falloTel = conTelefono ? falloDelTelefono(tel.prefijo, tel.numero) : null;

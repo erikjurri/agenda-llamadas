@@ -10,7 +10,7 @@ import { ErrorGoogle, transporteOAuth, type Transporte } from "./google.ts";
 import { lugarDeZona } from "./paises.ts";
 import { conSuArticulo, diaMas, fechaEn, fechaLocal, HORA, horaLocal, MINUTO } from "./tiempo.ts";
 import type { Ajustes, Closer, Evento, PlantillaEditada, Reserva } from "./tipos.ts";
-import { lineasRespuestas } from "./validar.ts";
+import { lineasRespuestas, sinDirecciones } from "./validar.ts";
 
 export type NombrePlantilla =
   | "confirmacion"
@@ -280,8 +280,8 @@ export const aTextoPlano = (texto: string): string => texto.replace(/\[([^\]]+)\
 /** «ana maría lópez» → «Ana». El nombre de pila, con la primera en mayúscula. */
 export function nombreDePila(nombre: string): string {
   const primero = nombre.trim().split(/\s+/)[0] ?? "";
-  if (!primero) return "";
-  return primero.charAt(0).toLocaleUpperCase("es") + primero.slice(1).toLocaleLowerCase("es");
+  // También la segunda parte de «Ana-María», «J.Carlos» u «O'Connor».
+  return primero.toLocaleLowerCase("es").replace(/(^|[^\p{L}\p{M}])(\p{L})/gu, (_, antes: string, letra: string) => antes + letra.toLocaleUpperCase("es"));
 }
 
 export type Enlaces = {
@@ -359,7 +359,7 @@ export function variablesDe(d: {
   const preguntas = lineasRespuestas(evento.preguntas, r.respuestas ?? {}, "\n").map(sinEnlaces);
   const ahora = d.ahora ?? new Date();
   return {
-    nombre: nombreDePila(r.nombre),
+    nombre: sinEnlaces(sinDirecciones(nombreDePila(r.nombre))),
     nombre_completo: sinEnlaces(r.nombre.trim()),
     email: r.email,
     telefono: r.telefono ?? "",

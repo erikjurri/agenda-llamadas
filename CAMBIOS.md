@@ -10,12 +10,18 @@
 - Nuevo campo del evento, «Si se llenan, hasta (días)», vacío de serie: cuando caben menos de 6 llamadas más en los días que se ofrecen, se abren los siguientes.
 - Los topes por conexión pasan a 600 consultas de horas y 40 intentos de reserva por minuto, con un máximo nuevo de 30 llamadas nuevas por hora.
 - Dos reservas de la misma persona desde dos aparatos en el mismo instante dejan una sola.
+- Con «Una llamada por persona», la de antes se cancela si coinciden el correo y, además, el teléfono o el nombre de pila. Escribir el correo de otra persona no le quita su llamada.
+- El máximo de llamadas al día se comprueba también dentro de la base, así que no entra ninguna de más aunque reserven muchas personas a la vez.
+- Al cambiar de hora salen también las horas que tapaba su propia llamada, y se puede cambiar con el evento apagado.
+- Si el servidor se corta justo después de crear el evento de Google, la agenda lo encuentra por el id de la reserva: no lo crea dos veces, y lo borra si la llamada se cancela o pasa a otra persona del equipo.
+- Si la plataforma corta una reserva a medias, volver a pulsar el botón da esa misma reserva.
 
 ### Correos
 
 - La cola se mira cada 20 segundos, se pone en marcha después de cada reserva, manda primero lo urgente y va al ritmo del proveedor.
 - Con un tope de envíos o el permiso retirado esperan todos los correos y no se pierde ninguno. Un fallo pasajero tiene hasta 8 intentos, y si el proveedor vuelve a ir bien antes, salen todos entonces.
 - Aunque Google Calendar no conteste, los recordatorios y las confirmaciones salen en cada vuelta de la cola.
+- Un nombre con un enlace no se acepta, y una dirección web escrita en el nombre o en las respuestas no le llega como enlace a quien reserva. El equipo la recibe tal cual.
 - Correo nuevo, `enlace`: si la confirmación salió sin el enlace de la videollamada, se manda cuando está listo. Son diez correos.
 - Los recordatorios dicen el día y el tiempo que falta en el momento en que salen, con las variables nuevas `{{dia}}` y `{{falta}}`.
 - El permiso de Gmail puede ir aparte del permiso del calendario, en `GOOGLE_REFRESH_TOKEN_CORREO`.
@@ -25,6 +31,7 @@
 - El panel enseña arriba lo que le falla a la agenda, y `GET /agenda/salud` responde 200 o 503 para vigilarla desde fuera. Si tu CRM tiene avisos propios, salen con ellos ([docs/13-conectar-con-tu-crm.md](docs/13-conectar-con-tu-crm.md#que-el-panel-avise-si-una-reserva-no-entra-en-el-crm)).
 - En las reservas sale «Dice que no puede venir» cuando la persona rechaza la invitación de Google.
 - Las páginas de reservar, de gestionar y el panel se refrescan solas.
+- El panel no deja mover una llamada a una hora que ya ha pasado.
 - Al corregir un campo del formulario se quita su aviso.
 
 ### Teléfono

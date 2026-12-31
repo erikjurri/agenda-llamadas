@@ -171,30 +171,37 @@ export class GoogleDeMentira implements GoogleCalendar {
     }
     return salida;
   }
+  /** El id de un evento es de su calendario: si otro calendario ya tiene uno con el mismo, este se guarda con su calendario delante. */
+  private clave(calendario: string, id: string): string {
+    const suya = `${calendario.toLowerCase()} ${id}`;
+    const e = this.eventos.get(id);
+    return this.eventos.has(suya) || (e && e.calendario.toLowerCase() !== calendario.toLowerCase()) ? suya : id;
+  }
   async crearEvento(calendario: string, e: EventoNuevo) {
     this.llamadas.crear += 1;
     this.comprobar("crear");
     const id = idEvento(e.peticion);
-    const ya = this.eventos.get(id);
+    const clave = this.clave(calendario, id);
+    const ya = this.eventos.get(clave);
     if (ya) return { id, meet_url: ya.meet_url };
     const meet_url = e.meet && !this.salaTarda ? `https://meet.google.com/${id.slice(2, 5)}-${id.slice(5, 9)}-${id.slice(9, 12)}` : null;
-    this.eventos.set(id, { ...e, id, calendario, meet_url });
+    this.eventos.set(clave, { ...e, id, calendario, meet_url });
     return { id, meet_url };
   }
-  async borrarEvento(_calendario: string, id: string) {
+  async borrarEvento(calendario: string, id: string) {
     this.llamadas.borrar += 1;
     this.comprobar("borrar");
-    if (!this.eventos.delete(id)) throw new ErrorGoogle("No existe", 410);
+    if (!this.eventos.delete(this.clave(calendario, id))) throw new ErrorGoogle("No existe", 410);
     this.borrados.push(id);
   }
   async inicioEvento(calendario: string, id: string) {
-    const e = this.eventos.get(id);
+    const e = this.eventos.get(this.clave(calendario, id));
     return e && e.calendario.toLowerCase() === calendario.toLowerCase() ? e.inicio.getTime() : null;
   }
-  async moverEvento(_calendario: string, id: string, inicio: Date, fin: Date, _zona?: string, _avisar?: boolean, descripcion?: string) {
+  async moverEvento(calendario: string, id: string, inicio: Date, fin: Date, _zona?: string, _avisar?: boolean, descripcion?: string) {
     this.llamadas.mover += 1;
     this.comprobar("todo");
-    const e = this.eventos.get(id);
+    const e = this.eventos.get(this.clave(calendario, id));
     if (!e) throw new ErrorGoogle("No existe", 404);
     e.inicio = inicio;
     e.fin = fin;

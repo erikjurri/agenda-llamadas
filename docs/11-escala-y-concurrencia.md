@@ -9,6 +9,8 @@ La garantía está en la base, porque en Supabase varias copias de la función a
 1. **Un índice único** sobre `(closer_id, inicio)` de las reservas vivas: dos reservas de la misma persona a la misma hora exacta no pueden existir.
 2. **Un disparador** (`agenda_sin_solape`) que, antes de guardar o mover una reserva, bloquea a esa persona con un candado de transacción (`pg_advisory_xact_lock`) y comprueba que la nueva no pisa ninguna de sus llamadas, con los márgenes de los dos eventos. El candado es por persona: las reservas de personas distintas no se esperan entre sí.
 
+El mismo disparador comprueba, con el candado puesto, el máximo de llamadas al día de la persona y el del evento.
+
 La única excepción es una llamada que su dueña arrastra en su Google Calendar encima de otra: la agenda la guarda como está en el calendario.
 
 Cuando la base rechaza una reserva por eso, la función prueba con la siguiente persona libre a esa hora. Si no queda ninguna, quien reserva ve «Esa hora se acaba de ocupar. Elige otra» y la lista de horas se recarga.
