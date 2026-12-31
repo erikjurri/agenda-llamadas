@@ -1,13 +1,14 @@
 # 5. Correos
 
-La agenda manda nueve correos. Cada evento puede cambiar el asunto y el texto de cada uno, o apagarlo, desde Panel › Eventos › el evento › **Correos**, con vista previa.
+La agenda manda diez correos. Cada evento puede cambiar el asunto y el texto de cada uno, o apagarlo, desde Panel › Eventos › el evento › **Correos**, con vista previa.
 
 ## Cuáles salen y cuándo
 
 | Correo | Para | Cuándo sale |
 |---|---|---|
 | `confirmacion` | Quien reserva | Al reservar. Lleva el día y la hora en su zona, con quién es, el enlace de la videollamada, los botones para añadirla a Google Calendar o a Apple y Outlook (.ics) y su enlace para cambiar o cancelar. |
-| `cambio` | Quien reserva | Al cambiar la llamada de hora, desde su enlace o desde el panel. |
+| `cambio` | Quien reserva | Al cambiar la llamada de hora, desde su enlace, desde el panel o moviéndola en Google Calendar. |
+| `enlace` | Quien reserva | Solo si la confirmación salió sin el enlace de la videollamada, porque Google tardó en darlo: en cuanto está listo. |
 | `recordatorio_24h` | Quien reserva | 24 horas antes, si reservó con más de un día de margen. |
 | `recordatorio_1h` | Quien reserva | 1 hora antes, si reservó con más de una hora y diez minutos de margen. |
 | `cancelacion` | Quien reserva | Al cancelar la llamada, la cancele quien la cancele. Lleva el enlace para reservar otra hora. |
@@ -18,13 +19,16 @@ La agenda manda nueve correos. Cada evento puede cambiar el asunto y el texto de
 
 La persona del equipo deja de recibir los suyos si en Panel › Equipo se le quita «Recibe un correo con cada llamada».
 
+La confirmación y el correo de cambio esperan el enlace de Google Meet hasta 10 minutos si Google todavía no lo ha dado. Si faltan 45 minutos o menos para la llamada, salen sin esperar.
+
 Google Calendar manda además su propia invitación a quien reserva, salvo que el evento tenga apagado «Google invita a quien reserva».
 
 ## Qué correo ya no sale
 
 Cada correo se comprueba justo antes de enviarlo, con la reserva como está en ese momento:
 
-- Los recordatorios y la confirmación de una llamada cancelada, o que cambió de hora después de programarlos, no salen. Los de la hora nueva sí.
+- Los recordatorios, la confirmación y el correo del enlace de una llamada cancelada, o que cambió de hora después de programarlos, no salen. Los de la hora nueva sí.
+- El recordatorio de 24 horas no sale si, al ir a enviarlo, faltan 90 minutos o menos.
 - El aviso a la persona del equipo no sale si la llamada pasó a otra persona antes de enviarlo.
 - «No vino» no sale si esa persona ya reservó otra llamada del mismo evento, si la llamada se canceló o cambió de hora, o si alguien quitó la marca.
 - El enlace del primer correo lleva siempre a la llamada que está en pie, aunque después haya cambiado de hora o haya reservado otra.
@@ -51,6 +55,8 @@ Las variables van entre llaves dobles: `{{nombre}}`.
 | `{{closer}}`, `{{con_closer}}` | La persona del equipo que la atiende: «Ana» y « con Ana». |
 | `{{fecha}}`, `{{hora}}`, `{{hora_fin}}`, `{{zona}}` | «jueves 4 de diciembre», «18:00», «18:45» y «hora de España», en la zona de quien reserva. |
 | `{{cuando}}` | «jueves 4 de diciembre, de 18:00 a 18:45 (hora de España)». |
+| `{{dia}}` | «Hoy», «Mañana» o «Pasado mañana», según el día en que sale el correo. Más lejos, «El» y la fecha. |
+| `{{falta}}` | Lo que falta para la llamada cuando sale el correo: «una hora», «40 minutos». |
 | `{{fecha_closer}}`, `{{hora_closer}}`, `{{cuando_closer}}` | Lo mismo, en la zona de la persona del equipo. |
 | `{{lugar}}`, `{{lugar_closer}}` | Cómo se entra: el enlace de la videollamada, «Ana te llamará al…» o la dirección. |
 | `{{enlace_videollamada}}` | El enlace del Meet o de la sala fija. |
@@ -94,16 +100,18 @@ Para webs de Lovable Cloud. El conector usa una sola cuenta de Google para toda 
 Vale para cualquier web y usa el mismo cliente de Google Cloud que el calendario ([03-google-calendar.md](03-google-calendar.md)).
 
 1. En Google Cloud, en el proyecto del calendario, activa la API de Gmail: APIs y servicios › Biblioteca › Gmail API › Habilitar.
-2. Saca otra vez el token, ahora con el permiso de enviar:
+2. Saca el permiso de enviar, que va aparte del permiso del calendario:
 
    ```bash
    npm run token-google -- TU_CLIENT_ID TU_CLIENT_SECRET --gmail
    ```
 
-   En la pantalla de Google deja marcadas las dos casillas, la del calendario y la de enviar correos. El permiso de enviar no deja leer ni borrar el correo de la cuenta. Si se queda una sin marcar, el script te avisa.
-3. Cambia el secreto `GOOGLE_REFRESH_TOKEN` por el nuevo (sirve para el calendario y para los correos) y añade `CORREO_PROVEEDOR=gmail`.
+   En la pantalla de Google acepta el permiso de enviar correos. Ese permiso no deja leer ni borrar el correo de la cuenta. Si se queda sin marcar, el script te avisa.
+3. Guarda lo que sale en un secreto nuevo, `GOOGLE_REFRESH_TOKEN_CORREO`, y añade `CORREO_PROVEEDOR=gmail`. `GOOGLE_REFRESH_TOKEN` se queda para el calendario.
 
-Si el calendario va por el conector de Lovable y los correos por el OAuth propio, también funciona: pon los tres secretos `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` y `GOOGLE_REFRESH_TOKEN`, y `CORREO_PROVEEDOR=gmail`. Con el conector «Gmail» y el OAuth a la vez, los correos van por el conector.
+Google retira los permisos que incluyen Gmail cuando se cambia la contraseña de la cuenta. Con los dos separados, las llamadas siguen entrando en el calendario; para que vuelvan a salir los correos, repite el paso 2 y cambia `GOOGLE_REFRESH_TOKEN_CORREO`. Sin ese secreto, el correo usa `GOOGLE_REFRESH_TOKEN`, que en ese caso tiene que incluir el permiso de enviar.
+
+Si el calendario va por el conector de Lovable y los correos por el OAuth propio, también funciona: pon los tres secretos `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` y `GOOGLE_REFRESH_TOKEN_CORREO`, y `CORREO_PROVEEDOR=gmail`. Con el conector «Gmail» y el OAuth a la vez, los correos van por el conector.
 
 ### Resend o Brevo
 
@@ -118,21 +126,37 @@ Con Gmail es opcional. Sin él, el correo sale con el nombre y la dirección de 
 
 ## La cola
 
-Los correos no se envían al reservar: se guardan en `agenda_correos` con su hora de envío y una clave única (`confirmacion:<reserva>`, `recordatorio_24h:<reserva>`…), así nunca se programa dos veces el mismo. Cada minuto, pg_cron llama a la función `agenda-correos` con la cabecera `x-agenda-clave`, y la función:
+Los correos se guardan en `agenda_correos` con su hora de envío y una clave única (`confirmacion:<reserva>`, `recordatorio_24h:<reserva>`…), así nunca se programa dos veces el mismo. Los envía la función `agenda-correos`, que se pone en marcha de tres formas:
 
-1. toma hasta 50 correos que ya tocan, marcándolos «enviando» (con `for update skip locked`: dos pasadas a la vez nunca toman el mismo);
-2. comprueba si cada uno sigue valiendo, lo rellena con la reserva como está ahora y lo envía;
-3. lo marca «enviado», «saltado» o «error».
+- pg_cron mira cada 20 segundos si hay algo que hacer y, solo si lo hay, la llama con la cabecera `x-agenda-clave`;
+- la propia agenda la llama después de cada reserva, cambio o cancelación desde la página, para que el correo llegue en segundos;
+- si pg_cron lleva 3 minutos sin ponerla en marcha y hay trabajo, la llama una visita a la página de reservar.
 
-Un error del proveedor (demasiados envíos, el servicio caído) se reintenta hasta 5 veces, cada vez más tarde: 1, 4, 9 y 16 minutos. El tope de envíos de una cuenta de Gmail entra aquí, aunque Gmail lo conteste con un 403. Un error del propio correo (dirección que no existe, remitente sin verificar, permiso que falta: 400, 401, 403, 404 o 422) no se reintenta. Un correo que se queda «enviando» más de 10 minutos (la función se cortó a medias) se vuelve a tomar. A Resend se le pasa la clave del correo como `Idempotency-Key`, así un reintento nunca manda dos. Gmail y Brevo no tienen esa clave: si el correo sale y la respuesta se pierde por el camino, el reintento lo manda otra vez (pasa muy pocas veces).
+Solo hay una vuelta a la vez, de 100 segundos como mucho. En ella, la función:
 
-Para ponerla en marcha, ejecuta `supabase/cron.sql` una vez, con `TU-PROYECTO` cambiado por el tuyo ([02-instalar.md](02-instalar.md)). La clave no se copia: la creó la base y pg_cron la lee de ahí en cada vuelta. La misma pasada reintenta los eventos de Google que no se pudieron borrar y termina las reservas que se quedaron a medias. Para ver cómo va:
+1. termina lo que quedó a medias con Google y lee lo que se ha tocado en Google Calendar;
+2. toma los correos que ya tocan de 10 en 10, lo urgente primero: el recordatorio de 1 hora; después la confirmación, el cambio, el enlace y la cancelación; el recordatorio de 24 horas, «no vino» y, al final, los avisos al equipo;
+3. comprueba si cada uno sigue valiendo, lo rellena con la reserva como está ahora y lo envía al ritmo del proveedor (cerca de uno por segundo con Gmail y de dos por segundo con Resend);
+4. lo marca «enviado», «saltado» o «error».
+
+Cuando un envío falla, lo que pasa depende del motivo:
+
+| Motivo | Qué hace la cola |
+|---|---|
+| La cuenta ha llegado a su tope de envíos o de ritmo | Esperan todos el tiempo que pide el proveedor, sin gastar intentos. |
+| El proveedor no deja entrar (permiso retirado, clave que no vale) | Esperan todos, sin gastar intentos, se vuelve a probar a los 10 minutos y sale un aviso en el panel. |
+| El proveedor falla o no contesta | Ese correo tiene hasta 8 intentos, a 1, 4, 9, 16, 25, 36 y 49 minutos del anterior. |
+| La dirección o el mensaje no valen | Se marca «error» y no se reintenta. |
+
+Un correo que se queda «enviando» más de 5 minutos (la función se cortó a medias) se vuelve a tomar. A Resend se le pasa la clave del correo como `Idempotency-Key`, así un reintento nunca manda dos. Gmail y Brevo no tienen esa clave: si el correo sale y la respuesta se pierde por el camino, el reintento lo manda otra vez (pasa muy pocas veces).
+
+Para ponerla en marcha, ejecuta `supabase/cron.sql` una vez, con `TU-PROYECTO` cambiado por el tuyo ([02-instalar.md](02-instalar.md)). La clave no se copia: la creó la base y pg_cron la lee de ahí cada vez. Necesita pg_cron 1.5 o más nuevo. Para ver cómo va:
 
 ```sql
 select estado, count(*) from agenda_correos group by estado;
 select plantilla, error, creado_en from agenda_correos where estado = 'error' order by creado_en desc limit 20;
 ```
 
-El panel enseña arriba cuántos correos han fallado en los últimos 7 días.
+El panel enseña arriba cuántos correos han fallado en los últimos 7 días y, a las cuentas admin, lo que está parado y desde cuándo. `GET /agenda/salud` sirve para vigilarlo desde fuera ([04-como-funciona.md](04-como-funciona.md#la-api)).
 
 Una vez de cada veinte, la cola borra lo viejo: los avisos en directo de más de una hora, los contadores de más de un día y los correos ya resueltos de hace más de 180 días.

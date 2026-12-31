@@ -16,18 +16,18 @@ La tabla es `public.agenda_reservas`. Una fila es una llamada. Los campos que le
 | `nombre`, `email`, `telefono` | Los datos que escribió la persona. El correo ya viene en minúsculas. El teléfono puede estar vacío. |
 | `inicio`, `fin` | La hora de la llamada, en UTC. Al enseñarla, conviértela a la zona de tu equipo. |
 | `evento_id` | El tipo de llamada. Su nombre está en `agenda_eventos.nombre`. |
-| `closer_id` | Quién la atiende. Su nombre está en `agenda_closers.nombre`. Al principio está vacío, porque se asigna unos segundos después de reservar. |
+| `closer_id` | Quién la atiende. Su nombre está en `agenda_closers.nombre`. Se elige en el momento de reservar y cambia si la llamada pasa a otra persona del equipo. |
 | `meet_url` | El enlace de la videollamada, cuando ya existe. |
 | `respuestas` | Las respuestas a las preguntas del evento (JSON). |
 | `origen` | De dónde vino la visita: los `utm_*`, `fbclid`, `gclid`, `ref`, la página de origen (JSON). Es lo que sustituye a las UTM de Calendly. |
 | `es_prueba` | `true` si es una reserva de prueba (correo con `+prueba` o de alguien del equipo). El CRM debe ignorarlas. |
 | `reagendada_de` | Si la reserva viene de un cambio de hora, el `id` de la reserva anterior. |
-| `cancelada_por` | Por qué se canceló: `persona` (desde el enlace del correo), `equipo` (desde el panel), `cambio_de_hora` (la persona eligió otra hora) o `nueva_reserva` (la persona reservó otra hora del mismo evento y, con «Una llamada por persona», la anterior se liberó). |
+| `cancelada_por` | Por qué se canceló: `persona` (desde el enlace del correo), `equipo` (desde el panel o borrando el evento en Google Calendar), `cambio_de_hora` (la persona eligió otra hora) o `nueva_reserva` (la persona reservó otra hora del mismo evento y, con «Una llamada por persona», la anterior se liberó). |
 
 Dos detalles que cambian cómo se escribe la conexión:
 
-1. **Un cambio de hora son dos filas.** La reserva antigua pasa a `cancelada` con `cancelada_por = 'cambio_de_hora'` y se crea una reserva nueva con `reagendada_de` apuntando a la antigua. Para el CRM eso no es una cancelación: la persona sigue con su llamada, con otra hora. Lo mismo pasa cuando el evento tiene marcada «Una llamada por persona» (viene marcada de serie) y la persona reserva otra hora sin usar el enlace: la anterior se cancela con `cancelada_por = 'nueva_reserva'`. Cuando una reserva se cancela por `cambio_de_hora` o por `nueva_reserva`, el CRM no debe moverla a «perdida».
-2. **La reserva se completa después de crearse.** Se inserta con `asignacion = 'asignando'` y, unos segundos después, la agenda actualiza la fila con quién la atiende y el enlace de la videollamada. La función del CRM tiene que poder ejecutarse varias veces sobre la misma reserva sin duplicar nada: se busca por el `id` de la reserva y se actualiza.
+1. **Un cambio de hora desde el enlace del correo son dos filas.** Desde el panel o desde Google Calendar es la misma fila con otro `inicio`. Con el enlace, la reserva antigua pasa a `cancelada` con `cancelada_por = 'cambio_de_hora'` y se crea una reserva nueva con `reagendada_de` apuntando a la antigua. Para el CRM eso no es una cancelación: la persona sigue con su llamada, con otra hora. Lo mismo pasa cuando el evento tiene marcada «Una llamada por persona» (viene marcada de serie) y la persona reserva otra hora sin usar el enlace: la anterior se cancela con `cancelada_por = 'nueva_reserva'`. Cuando una reserva se cancela por `cambio_de_hora` o por `nueva_reserva`, el CRM no debe moverla a «perdida».
+2. **La reserva se completa después de crearse.** Se inserta con `asignacion = 'asignando'` y, unos segundos después, la agenda actualiza la fila con quién la atiende y el enlace de la videollamada. Si Google falla o tarda, el enlace llega más tarde, en otra actualización. La función del CRM tiene que poder ejecutarse varias veces sobre la misma reserva sin duplicar nada: se busca por el `id` de la reserva y se actualiza.
 
 ## Cómo conectarlo: un disparador en la base de datos
 

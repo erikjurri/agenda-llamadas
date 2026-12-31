@@ -1,5 +1,39 @@
 # Cambios
 
+## Enero de 2027
+
+### Reservas y Google Calendar
+
+- La llamada que se queda sin evento de Google o sin enlace de Meet la termina la cola sola, con esperas de 1, 2, 4, 8, 15 y 30 minutos, y después cada 30.
+- Mover, borrar, pasar a otro calendario o contestar la invitación en Google Calendar cambia la agenda.
+- Si desaparecen más de 10 llamadas a la vez de un calendario, no se cancela ninguna y sale un aviso en el panel.
+- Nuevo campo del evento, «Si se llenan, hasta (días)», vacío de serie: cuando caben menos de 6 llamadas más en los días que se ofrecen, se abren los siguientes.
+- Los topes por conexión pasan a 600 consultas de horas y 40 intentos de reserva por minuto, con un máximo nuevo de 30 llamadas nuevas por hora.
+
+### Correos
+
+- La cola se mira cada 20 segundos, se pone en marcha después de cada reserva, manda primero lo urgente y va al ritmo del proveedor.
+- Con un tope de envíos o el permiso retirado esperan todos los correos y no se pierde ninguno. Un fallo pasajero tiene hasta 8 intentos.
+- Correo nuevo, `enlace`: si la confirmación salió sin el enlace de la videollamada, se manda cuando está listo. Son diez correos.
+- Los recordatorios dicen el día y el tiempo que falta en el momento en que salen, con las variables nuevas `{{dia}}` y `{{falta}}`.
+- El permiso de Gmail puede ir aparte del permiso del calendario, en `GOOGLE_REFRESH_TOKEN_CORREO`.
+
+### Panel y páginas
+
+- El panel enseña arriba lo que le falla a la agenda, y `GET /agenda/salud` responde 200 o 503 para vigilarla desde fuera.
+- En las reservas sale «Dice que no puede venir» cuando la persona rechaza la invitación de Google.
+- Las páginas de reservar, de gestionar y el panel se refrescan solas.
+
+### Cómo actualizar
+
+1. Trae los cambios con `git pull`. Si copiaste los archivos dentro de otro proyecto, vuelve a copiar `supabase/functions/`, `src/agenda/`, `public/agenda-incrustar.js` y la migración nueva, y conserva tu `src/agenda/conexion.ts`.
+2. Aplica la migración `supabase/migrations/20261231000000_arreglos_mucha_gente.sql` (con `supabase db push --remote`, o pegándola en el editor de SQL). Conserva tus datos y se puede aplicar dos veces. Si todavía no tienes la de diciembre, aplica antes `20261222000000_arreglos_diciembre.sql`.
+3. Vuelve a desplegar las funciones `agenda`, `agenda-panel` y `agenda-correos`.
+4. Ejecuta otra vez `supabase/cron.sql`, con `TU-PROYECTO` cambiado por el tuyo. Necesita pg_cron 1.5 o más nuevo.
+5. Vuelve a publicar tu web.
+
+Tu `GOOGLE_REFRESH_TOKEN` sigue valiendo. Si envías por Gmail y quieres separar los dos permisos, sigue [docs/05-correos.md](docs/05-correos.md#gmail-con-el-oauth-propio). Si habías cambiado el texto de un recordatorio, usa `{{dia}}` y `{{falta}}` en lugar de «Mañana» y «una hora».
+
 ## Diciembre de 2026
 
 ### Reservas y Google Calendar
@@ -32,7 +66,7 @@
 - En «Google Calendar» y en «Mi horario» se ve qué horas tiene abiertas cada persona y qué hay ocupado dentro de ellas.
 - Las zonas horarias salen con los países primero.
 
-## Cómo actualizar una agenda instalada
+### Cómo actualizar
 
 1. Trae los cambios con `git pull`. Si copiaste los archivos dentro de otro proyecto, vuelve a copiar `supabase/functions/`, `src/agenda/`, `public/agenda-incrustar.js` y la migración nueva, y conserva tu `src/agenda/conexion.ts`.
 2. Aplica la migración `supabase/migrations/20261222000000_arreglos_diciembre.sql` (con `supabase db push --remote`, o pegándola en el editor de SQL). Conserva tus datos y se puede aplicar dos veces.

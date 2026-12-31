@@ -5,7 +5,8 @@ La agenda se conecta a **una sola cuenta de Google**, la del negocio (por ejempl
 - lee lo que cada persona tiene ocupado (sus citas personales también la bloquean),
 - crea el evento de cada llamada **en el calendario de la persona que la atiende**, con su sala de Google Meet,
 - invita a quien reserva (Google le manda la invitación y los cambios),
-- mueve el evento si la llamada cambia de hora y lo borra si se cancela.
+- mueve el evento si la llamada cambia de hora y lo borra si se cancela,
+- lee lo que se mueve, se borra o se contesta en Google Calendar y lo pasa a la agenda.
 
 Nadie del equipo tiene que conectar nada en la agenda: solo compartir su calendario.
 
@@ -36,16 +37,35 @@ Hay dos formas. Elige una.
    ```bash
    npm run token-google -- TU_CLIENT_ID TU_CLIENT_SECRET
    ```
-   Abre el enlace que sale **con la cuenta del negocio**. Google dirá «Google no ha verificado esta aplicación»: Configuración avanzada › Ir a Agenda › marca el permiso del calendario › Continuar. En la terminal sale `GOOGLE_REFRESH_TOKEN=…`.
+   Abre el enlace que sale **con la cuenta del negocio**. Google dirá «Google no ha verificado esta aplicación»: Configuración avanzada › Ir a Agenda › marca el permiso del calendario › Continuar. En la terminal sale `GOOGLE_REFRESH_TOKEN=…`. Este es el permiso del calendario.
 7. Guarda los tres secretos en las funciones: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` y `GOOGLE_REFRESH_TOKEN`.
+8. Solo si los correos salen por Gmail: habilita también la «Gmail API» en la Biblioteca y saca el segundo permiso, con la misma cuenta:
+   ```bash
+   npm run token-google -- TU_CLIENT_ID TU_CLIENT_SECRET --gmail
+   ```
+   Guarda lo que sale, `GOOGLE_REFRESH_TOKEN_CORREO=…`, como otro secreto. Van separados porque Google retira los permisos que incluyen Gmail cuando se cambia la contraseña de la cuenta, y así las llamadas siguen entrando en el calendario mientras vuelves a conectar el correo ([05-correos.md](05-correos.md#gmail-con-el-oauth-propio)).
 
-El refresh token da acceso al calendario de la cuenta: trátalo como una contraseña. Nunca va en el código ni en GitHub, solo en los secretos.
+Cada refresh token da acceso a la cuenta: trátalo como una contraseña. Nunca va en el código ni en GitHub, solo en los secretos.
 
 ### Forma B. El conector de Google Calendar de Lovable (proyectos de Lovable Cloud)
 
 En Lovable, conecta Google Calendar desde los conectores del proyecto con la cuenta del negocio. Lovable añade a los secretos `LOVABLE_API_KEY` y `GOOGLE_CALENDAR_API_KEY`, y la agenda los usa sin más cambios: sus peticiones van por la pasarela de conectores de Lovable.
 
 Si están las dos formas, manda la A.
+
+## Lo que se toca en Google Calendar
+
+La cola lee cada calendario del equipo cada 2 minutos si tiene llamadas por venir y cada 30 si no las tiene.
+
+| En Google Calendar | En la agenda |
+|---|---|
+| Se mueve la llamada | Cambia de hora y quien reservó recibe el correo «cambio». Vale aunque quede encima de otra llamada: manda el calendario de su dueña. Moverla al pasado o pasarla a «todo el día» no cambia nada. |
+| Se alarga o se acorta sin cambiar la hora de inicio | Cambia lo que ocupa, sin avisar a nadie. |
+| Se borra la llamada | Se cancela y quien reservó recibe el correo de cancelación, con el enlace para elegir otra hora. |
+| Se pasa a otro calendario en el que la cuenta del negocio puede escribir | La llamada sigue en pie. |
+| Quien reservó contesta la invitación | Se guarda la respuesta, y si dice que no, el panel enseña «Dice que no puede venir». |
+
+Hay un minuto de margen para deshacer antes de que un cambio pase a la agenda. Si desaparecen más de 10 llamadas a la vez de un calendario, no se cancela ninguna ni se avisa a nadie, y sale un aviso en el panel.
 
 ## Comprobar que funciona
 
@@ -68,11 +88,13 @@ Debajo, la lista de calendarios que ve la cuenta del negocio con su permiso. Un 
 
 ## Lo que hace la agenda con Google, en detalle
 
-- **Lo ocupado** se pide con una sola consulta para todo el equipo (`freeBusy`) y se guarda 45 segundos: cien visitas a la vez hacen una consulta. Si Google no contesta, vale lo último bueno de hasta 15 minutos. Al reservar, a las personas libres a esa hora se les vuelve a mirar Google en ese momento, sin lo guardado.
+- **Lo ocupado** se pide con una sola consulta para todo el equipo (`freeBusy`) y se guarda 45 segundos: cien visitas a la vez hacen una consulta. Cuando una hora se libera, lo guardado deja de valer. Si Google no contesta, vale lo último bueno de hasta 15 minutos, también al reservar. Al reservar, a las personas libres a esa hora se les vuelve a mirar Google en ese momento.
 - **El evento** lleva un id sacado del de la reserva: si la red corta y se reintenta, Google no crea dos eventos ni dos Meet.
-- **Si Google falla al crear el evento**, la reserva se queda guardada (quien reserva ve su confirmación) y se marca «Sin persona asignada» en el panel, con el error. Desde el panel se asigna a alguien y el evento se crea entonces.
+- **Si Google falla o tarda al crear el evento**, la reserva se queda guardada (quien reserva ve su confirmación) y sale en el panel como «Sin persona asignada», con el error. La cola lo vuelve a intentar con la misma persona, con esperas de 1, 2, 4, 8, 15 y 30 minutos, y después cada 30, hasta la hora de la llamada. Desde el panel también se puede dar a otra persona.
+- **Si la sala de Meet todavía no está lista**, la cola recoge el enlace después, y la confirmación lo espera hasta 10 minutos ([05-correos.md](05-correos.md)).
+- **Si la cuenta llega a su tope de invitaciones de Google Calendar**, el evento se crea sin invitar y quien reserva recibe el enlace en su correo de confirmación.
 - **Al cambiar de hora con la misma persona**, el evento se mueve y conserva su Meet. Con otra persona, se crea en su calendario y se borra el de antes.
-- **Las peticiones** esperan 8 segundos como mucho y se reintentan dos veces si Google dice que hay demasiadas (429) o falla (5xx).
+- **Las peticiones** esperan 8 segundos como mucho. Si Google falla (5xx) o no contesta, se reintentan dos veces, y si pide ir más despacio (429, o 403 por ritmo), hasta seis, cada vez más tarde. Mientras una persona espera delante de la pantalla hay además un plazo total, y lo que no llega a tiempo lo termina la cola.
 - **El token de acceso** se renueva solo y se pide uno para todas las peticiones que llegan a la vez.
 - **El título del evento** se cambia en cada evento (Panel › Eventos › el evento › Al reservar › Título en Google Calendar). Admite `{{evento}}` y `{{nombre}}`.
 - **La invitación de Google** a quien reserva se puede apagar en cada evento («Google invita a quien reserva»). Apagada, el evento solo está en el calendario de la persona del equipo y quien reserva tiene el enlace en el correo de confirmación.

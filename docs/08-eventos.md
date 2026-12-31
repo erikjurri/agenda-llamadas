@@ -24,6 +24,7 @@ Se crean y se editan en Panel › **Eventos**. «Nuevo evento» abre el editor v
 | Empieza una cada | Cada cuántos minutos sale una hora. Con 45 de duración y 30 aquí: 10:00, 10:30, 11:00… Vacío: cada duración. | Vacío |
 | Antelación mínima | Nadie puede reservar para dentro de menos tiempo (en horas en el panel). | 1 hora |
 | Días hacia delante | Cuántos días se pueden reservar desde ahora. En la agenda de un webinar o un lanzamiento, 3: las llamadas caen el día del directo y los tres siguientes, y los huecos de más del equipo quedan de reserva. | 14 |
+| Si se llenan, hasta (días) | Cuando en los días hacia delante caben menos de 6 llamadas más, se abre el día siguiente, y así hasta este número (como mucho 365). Vacío: no se abre ninguno más. | Vacío |
 | Margen antes / después | Tiempo libre que necesita la persona antes y después de cada llamada. Se aplica frente a sus citas de Google y frente a sus otras llamadas. | 0 |
 | Máximo de llamadas al día | De este evento, sumando a todo el equipo. Vacío: sin máximo. El máximo de cada persona va en Equipo. | Vacío |
 | Reparto entre el equipo | «Equilibrado»: a quien menos llamadas de este evento tiene por venir. «Al azar»: entre quien está libre. | Al azar |
@@ -56,7 +57,7 @@ Las personas del equipo que reciben llamadas de este evento. Una persona puede a
 
 ## Correos
 
-Los ocho correos del evento, con su vista previa: [05-correos.md](05-correos.md).
+Los diez correos del evento, con su vista previa: [05-correos.md](05-correos.md).
 
 ## Ponerlo en tu web
 

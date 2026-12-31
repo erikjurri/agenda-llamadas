@@ -2,7 +2,7 @@
 
 ## Qué se guarda
 
-De cada reserva: nombre, correo, teléfono, zona horaria, respuestas a las preguntas, de dónde vino (`utm_*`), la hora, el estado y el enlace de la videollamada. Nada más: ni la IP, ni el navegador, ni cookies propias.
+De cada reserva: nombre, correo, teléfono, zona horaria, respuestas a las preguntas, de dónde vino (`utm_*`), la hora, el estado, el enlace de la videollamada y la respuesta a la invitación de Google. Nada más: ni el navegador ni cookies propias. La IP no se guarda con la reserva; para el tope de llamadas por hora se apunta en un contador aparte, que se borra cuando pasa más de un día.
 
 De cada persona del equipo: nombre, correo, zona, horario, su id de calendario y su enlace de videollamada.
 
@@ -11,7 +11,7 @@ Los correos enviados se guardan 180 días con su estado; después se borran solo
 ## Quién puede leer qué
 
 - **La base no deja leer ni escribir nada desde el navegador**: todas las tablas tienen RLS activado y ninguna política, y todas las funciones `agenda_*` son solo para el papel `service_role`. La única excepción es `agenda_pulso`, que se puede leer para el aviso en directo y solo tiene horas y nombres de tablas.
-- **La función pública** devuelve las horas libres y lo público del evento. Nunca devuelve nada del equipo ni de otras reservas.
+- **La función pública** devuelve las horas libres y lo público del evento. Nunca devuelve nada del equipo ni de otras reservas. `GET /agenda/salud` dice solo si algo falla, con un código por fallo.
 - **La página de gestionar** se abre con la clave de la reserva: 32 caracteres al azar (24 bytes), imposibles de adivinar. Quien tiene el enlace del correo ve y cambia esa reserva, nada más.
 - **El panel** solo entra con una sesión de Supabase Auth de un correo confirmado que esté en «Quién entra al panel». El papel «closer» solo ve sus llamadas.
 - **La cola de correos** solo funciona con su clave (la que crea la base, o `AGENDA_CRON_CLAVE` si la pusiste), que se compara en un tiempo que no depende de dónde difieren las claves.

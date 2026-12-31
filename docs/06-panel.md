@@ -15,12 +15,12 @@ La primera cuenta admin se crea por SQL ([02-instalar.md](02-instalar.md)) y se 
 
 ## Las pestañas
 
-**Reservas.** La lista se pone al día sola cuando entra o cambia una reserva. Arriba, cuántas llamadas hay por venir, cuántas están sin persona asignada (si alguna) y cuántos correos han fallado esta semana.
+**Reservas.** La lista se pone al día sola cuando entra o cambia una reserva. Arriba, cuántas llamadas hay por venir, cuántas están sin persona asignada (si alguna) y cuántos correos han fallado esta semana. A las cuentas admin les sale además lo que le falla a la agenda ahora: la cola parada, el correo sin permiso o en su tope, Google Calendar o un calendario que no se puede leer, llamadas sin enlace y correos que no han llegado.
 
 - Filtros: Por venir, Sin persona asignada, Pasadas, Canceladas; por evento; buscar por nombre, correo o teléfono; «Incluir las de prueba» (las hechas con un correo `+prueba` o con el correo de alguien del equipo).
-- Cada reserva se abre en su ficha: las respuestas, de dónde llegó la persona, el botón para entrar en la videollamada, escribirle por WhatsApp o por correo y el error de Google si lo hubo. Las horas salen en la zona del evento.
+- Cada reserva se abre en su ficha: las respuestas, de dónde llegó la persona, el botón para entrar en la videollamada, escribirle por WhatsApp o por correo y el error de Google si lo hubo, que se vuelve a intentar solo. Si la persona rechaza la invitación de Google, la reserva sale con «Dice que no puede venir». Las horas salen en la zona del evento.
 - **Elegir quién la atiende** o **Pasar a otra persona**: crea el evento en el calendario de la nueva y lo borra del de la anterior; avisa a las dos.
-- **Cambiar de hora**: a cualquier hora, en la zona del evento, también fuera del horario. Comprueba solo que esa persona no tenga otra llamada que se pise. Mueve el evento de Google y manda el correo «cambio».
+- **Cambiar de hora**: a cualquier hora, en la zona del evento, también fuera del horario. Comprueba solo que esa persona no tenga otra llamada que se pise. Mueve el evento de Google y manda el correo «cambio». Si Google no contesta, el cambio queda guardado y la cola lo termina.
 - **Cancelar la llamada**, con motivo, que le llega a la persona en su correo. Borra el evento y manda los correos de cancelación.
 - **Vino / No vino**, después de la llamada. «No vino» programa su correo media hora después.
 - **Copiar su enlace para cambiar o cancelar**, para mandárselo a la persona por WhatsApp si no encuentra el correo.

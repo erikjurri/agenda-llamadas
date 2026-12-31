@@ -26,7 +26,7 @@ No inventes ninguno de esos datos. Si algo falta y no bloquea el código, sigue 
 
 | De este repositorio | Al proyecto | Nota |
 |---|---|---|
-| `supabase/migrations/20261204000000_agenda.sql`, `20261206000000_arreglos_revision.sql` y `20261222000000_arreglos_diciembre.sql` | `supabase/migrations/` | Tal cual, las tres. Si el proyecto tiene migraciones con fecha posterior, cámbiales el número del nombre por uno posterior a la última, sin cambiar su orden: primero la de la agenda, después la de la revisión y al final la de diciembre. |
+| `supabase/migrations/20261204000000_agenda.sql`, `20261206000000_arreglos_revision.sql`, `20261222000000_arreglos_diciembre.sql` y `20261231000000_arreglos_mucha_gente.sql` | `supabase/migrations/` | Tal cual, las cuatro. Si el proyecto tiene migraciones con fecha posterior, cámbiales el número del nombre por uno posterior a la última, sin cambiar su orden: primero la de la agenda, después la de la revisión, luego la de diciembre y al final la de los días de mucha gente. |
 | `supabase/functions/_compartido/` | `supabase/functions/_compartido/` | Las carpetas que empiezan por `_` no se despliegan como función. |
 | `supabase/functions/agenda/`, `agenda-panel/`, `agenda-correos/` | `supabase/functions/` | |
 | Los tres bloques de `supabase/config.toml` | Al final del `supabase/config.toml` del proyecto | No sustituyas el archivo: el del proyecto lleva su `project_id`. |
@@ -111,10 +111,10 @@ Las preguntas que tenía el Calendly, su duración, su antelación y sus correos
 
 ## 6. La base, los secretos y la cola
 
-1. **Las migraciones.** En Lovable Cloud las aplica Lovable: en su chat, «Aplica las migraciones supabase/migrations/<agenda>.sql, supabase/migrations/<arreglos_revision>.sql y supabase/migrations/<arreglos_diciembre>.sql, en ese orden, tal cual, sin cambiarlas» y la persona las aprueba. Con la CLI de Supabase (versión 3), `supabase db push --remote --dry-run`, enséñale a la persona lo que va a aplicar y, con su sí, `supabase db push --remote --yes`. Cada una se puede aplicar dos veces sin romper nada.
+1. **Las migraciones.** En Lovable Cloud las aplica Lovable: en su chat, «Aplica las migraciones supabase/migrations/<agenda>.sql, supabase/migrations/<arreglos_revision>.sql, supabase/migrations/<arreglos_diciembre>.sql y supabase/migrations/<arreglos_mucha_gente>.sql, en ese orden, tal cual, sin cambiarlas» y la persona las aprueba. Con la CLI de Supabase (versión 3), `supabase db push --remote --dry-run`, enséñale a la persona lo que va a aplicar y, con su sí, `supabase db push --remote --yes`. Cada una se puede aplicar dos veces sin romper nada.
 2. **Las funciones.** Lovable despliega `supabase/functions/` al sincronizar. Si no salen en Cloud › Edge Functions, en su chat: «Despliega las funciones agenda, agenda-panel y agenda-correos». Con la CLI, `supabase functions deploy <nombre> --no-verify-jwt --yes`.
-3. **Los secretos.** La lista está en `docs/02-instalar.md#los-secretos`. Los pone la persona (en Lovable, Cloud › Secrets): dile cuáles y de dónde sale cada uno, y nunca los escribas tú en el código ni en un archivo del repositorio. `AGENDA_CRON_CLAVE` ya no hace falta en una instalación nueva: la clave de la cola la crea la base.
-4. **La cola de correos.** `supabase/cron.sql` con `TU-PROYECTO` (lo que va antes de `.supabase.co` en `VITE_SUPABASE_URL`). La clave no se copia: la tarea la lee de la base. En Lovable, por su chat: «Ejecuta este SQL una vez».
+3. **Los secretos.** La lista está en `docs/02-instalar.md#los-secretos`. Los pone la persona (en Lovable, Cloud › Secrets): dile cuáles y de dónde sale cada uno, y nunca los escribas tú en el código ni en un archivo del repositorio. Si los correos salen por Gmail, el permiso de enviar va aparte del permiso del calendario, en `GOOGLE_REFRESH_TOKEN_CORREO`: así, si uno se retira, el otro sigue. `AGENDA_CRON_CLAVE` ya no hace falta en una instalación nueva: la clave de la cola la crea la base.
+4. **La cola de correos.** `supabase/cron.sql` con `TU-PROYECTO` (lo que va antes de `.supabase.co` en `VITE_SUPABASE_URL`). Mira cada 20 segundos si hay algo que hacer y necesita pg_cron 1.5 o más nuevo. La clave no se copia: la tarea la lee de la base. En Lovable, por su chat: «Ejecuta este SQL una vez».
 5. **La primera cuenta del panel**, con el correo que dio la persona, por la función y nunca con un `insert` directo:
    ```sql
    select public.agenda_equipo_guardar('{"email":"<su correo>","rol":"admin"}'::jsonb);
@@ -124,7 +124,7 @@ Las preguntas que tenía el Calendly, su duración, su antelación y sus correos
 
 ## 7. Google Calendar, el equipo y los eventos
 
-`docs/03-google-calendar.md`: cada persona del equipo comparte su calendario con la cuenta del negocio con «Hacer cambios en eventos», y la cuenta del negocio se conecta (OAuth propio con `npm run token-google`, o el conector de Google Calendar de Lovable). Lo hace la persona: el agente le da los pasos.
+`docs/03-google-calendar.md`: cada persona del equipo comparte su calendario con la cuenta del negocio con «Hacer cambios en eventos», y la cuenta del negocio se conecta (OAuth propio con `npm run token-google`, y otra vez con `--gmail` si los correos salen por Gmail, o el conector de Google Calendar de Lovable). Lo hace la persona: el agente le da los pasos.
 
 Después, en el panel, con los datos del paso 0: Ajustes, Equipo (cada persona con su horario), Google Calendar (todo en verde) y Eventos.
 
@@ -138,7 +138,9 @@ Si el proyecto tiene un CRM propio en el mismo Supabase (tablas de contactos, et
 - [ ] `/reservar/<evento>` enseña horas; en una ventana privada, también.
 - [ ] Una reserva con un correo `+prueba` (`nombre+prueba@gmail.com`): confirmación en pantalla, evento con Meet en el calendario de la persona que le tocó, correo de confirmación y aviso a la persona del equipo en menos de dos minutos.
 - [ ] Desde el enlace del correo, cambiar de hora (el evento de Google se mueve) y cancelar (el evento se borra, llega la cancelación).
-- [ ] Con dos pestañas abiertas en la misma página de reservar, una reserva en una hace desaparecer esa hora en la otra en un segundo.
+- [ ] Con dos pestañas abiertas en la misma página de reservar, una reserva en una hace desaparecer esa hora en la otra en menos de cinco segundos.
+- [ ] `https://<proyecto>.supabase.co/functions/v1/agenda/salud` contesta 200. Si contesta 503, el panel dice arriba qué falla y cómo se arregla.
+- [ ] Mueve la llamada de prueba en Google Calendar: en unos cinco minutos cambia en el panel y sale el correo del cambio.
 - [ ] El panel entra con el correo admin y enseña la reserva de prueba con «Con las de prueba».
 - [ ] No queda ninguna referencia a Calendly.
 - [ ] Ningún secreto en el código ni en el historial de git.

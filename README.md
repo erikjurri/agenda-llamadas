@@ -6,16 +6,17 @@ Una agenda para reservar llamadas dentro de tu web, como Calendly, gratis y cone
 
 - **Varios eventos**, cada uno con su enlace (`/reservar/diagnostico`, `/reservar/mentoria`), su duración, sus horas, sus preguntas, sus correos y su color.
 - **Varias personas por evento.** Cada persona pone su horario en su zona horaria. Una hora se ofrece si al menos una está libre, y cada llamada va a una de las libres, al azar o a quien menos tiene.
-- **Google Calendar.** Lee lo que cada persona tiene ocupado, crea el evento con su sala de Google Meet en el calendario de quien atiende la llamada e invita a quien reserva. Si la llamada cambia de hora, el evento se mueve y conserva el Meet.
-- **Nueve correos con plantilla editable** en cada evento: confirmación, cambio de hora, recordatorios de 24 horas y de 1 hora, cancelación, «no vino», y los avisos de llamada nueva, de cambio de hora y de cancelación a la persona del equipo.
+- **Google Calendar.** Lee lo que cada persona tiene ocupado, crea el evento con su sala de Google Meet en el calendario de quien atiende la llamada e invita a quien reserva. Si la llamada cambia de hora, el evento se mueve y conserva el Meet. Y lo que se mueve, se borra o se contesta en Google Calendar cambia también en la agenda.
+- **Diez correos con plantilla editable** en cada evento: confirmación, cambio de hora, el enlace de la videollamada cuando Google tarda en darlo, recordatorios de 24 horas y de 1 hora, cancelación, «no vino», y los avisos de llamada nueva, de cambio de hora y de cancelación a la persona del equipo.
 - **Cambiar y cancelar sin cuenta**, desde el enlace del correo.
 - **Horas desde tu calendario**, si lo prefieres al horario del panel: un ajuste, apagado de serie, para reservar solo dentro de los eventos «Libre» con el nombre que elijas.
-- **Si algo falla a mitad**, la agenda reintenta: el envío del formulario, los eventos de Google por borrar y las reservas que se quedaron sin terminar.
+- **Si algo falla a mitad**, la agenda reintenta: el envío del formulario, el evento de Google y su Meet, los correos, los eventos por borrar y las reservas que se quedaron sin terminar. Lo que sigue fallando sale en el panel y en `GET /agenda/salud`.
+- **Si los días se llenan**, se abren los siguientes hasta el número que pongas (apagado de serie).
 - **En la zona horaria de quien reserva**, detectada por el navegador y con selector. Las horas de noche y de madrugada se ven a simple vista.
 - **Preguntas** de cuatro tipos (corta, párrafo, elegir una, marcar varias), con «Otro» y obligatorias.
 - **Panel del equipo**: reservas en directo, asignar a otra persona, cambiar de hora, cancelar, marcar «Vino» o «No vino», eventos, equipo con horarios, comprobación de los calendarios, correos y ajustes. Dos papeles: admin y closer (solo sus llamadas y su horario).
-- **En directo**: si alguien reserva una hora, desaparece de las demás pantallas abiertas en un segundo.
-- **Muchas reservas a la vez**: la base no deja nunca dos llamadas que se pisan a la misma persona. Probado con 50 personas pidiendo la misma hora y 200 reservando a la vez.
+- **En directo**: si alguien reserva una hora, desaparece de las demás pantallas abiertas en unos segundos.
+- **Muchas reservas a la vez**: la base no deja que una reserva pise otra llamada de la misma persona. Solo puede pasar si su dueña la arrastra así en su Google Calendar. Probado con 50 personas pidiendo la misma hora y 200 reservando a la vez.
 - **Origen de cada reserva**: guarda los `utm_*` del enlace y avisa a tu web para el píxel de Meta o Google Analytics.
 
 ## Pruébala en tu ordenador
@@ -66,14 +67,14 @@ supabase/
   functions/_compartido/     el cálculo y el servidor, sin dependencias (se prueba en Node)
   functions/agenda/          la función pública
   functions/agenda-panel/    la función del panel (con sesión)
-  functions/agenda-correos/  la cola de correos (la llama pg_cron cada minuto)
-  cron.sql                   la tarea de cada minuto
+  functions/agenda-correos/  la cola: correos, lo que quedó a medias y Google Calendar
+  cron.sql                   la tarea de pg_cron, cada 20 segundos
 src/agenda/                  los componentes de React: reservar, gestionar y el panel
 src/app/                     la web de ejemplo
 public/agenda-incrustar.js   para meter la agenda en otras webs
 scripts/local.ts             la agenda entera en tu ordenador (PGlite)
-scripts/token-google.mjs     saca el permiso de Google Calendar
-pruebas/                     202 pruebas, contra Postgres (PGlite) las del servidor
+scripts/token-google.mjs     saca los permisos de Google Calendar y de Gmail
+pruebas/                     280 pruebas, contra Postgres (PGlite) las del servidor
 ```
 
 ## Pruebas
@@ -85,7 +86,7 @@ npm run comprobar  # tipos, pruebas y compilación
 
 Los cambios de cada versión y cómo actualizar, en [CAMBIOS.md](CAMBIOS.md).
 
-Cubren las horas (zonas horarias, cambios de hora, franjas que cruzan la medianoche, márgenes, máximos), el reparto, reservar, cambiar y cancelar, Google que falla, la carga (50 personas a la misma hora, 200 a la vez, el mismo envío 20 veces), la API con sus topes y permisos, y la cola de correos con sus reintentos.
+Cubren las horas (zonas horarias, cambios de hora, franjas que cruzan la medianoche, márgenes, máximos), el reparto, reservar, cambiar y cancelar, Google que falla, lo que se toca en Google Calendar, la carga (50 personas a la misma hora, 200 a la vez, el mismo envío 20 veces), la API con sus topes y permisos, y la cola con sus reintentos y los topes de los proveedores.
 
 ## Licencia
 
