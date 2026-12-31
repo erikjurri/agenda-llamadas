@@ -2,7 +2,7 @@
 //   <ReservaLlamada api={api} evento="diagnostico" pulso={{ supabase }} />
 // Detalle de cada propiedad en docs/07-incrustar.md.
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { enlacesCalendario } from "../../supabase/functions/_compartido/calendario.ts";
+import { enlacesCalendario, tituloLlamada } from "../../supabase/functions/_compartido/calendario.ts";
 import { lugarDeZona, paisDe, paisDePrefijo, PAISES, paisDeZona } from "../../supabase/functions/_compartido/paises.ts";
 import { conSuArticulo, fechaEn, fechaLocal, horaEn, horaLocal, zonaValida } from "../../supabase/functions/_compartido/tiempo.ts";
 import type { EventoPublico, Pregunta } from "../../supabase/functions/_compartido/tipos.ts";
@@ -862,7 +862,7 @@ function Confirmada(p: { c: Confirmacion; evento: EventoPublico; zona: string; t
   const gestionar = `${p.rutaGestionar.replace(/\/$/, "")}/${encodeURIComponent(c.token)}`;
   const absoluto = typeof window !== "undefined" ? new URL(gestionar, window.location.href).toString() : gestionar;
   const cal = enlacesCalendario({
-    titulo: `${evento.nombre}${c.closer ? ` con ${c.closer.nombre}` : ""}`,
+    titulo: tituloLlamada(evento.nombre, c.closer?.nombre),
     inicio: r.inicio,
     fin: r.fin,
     detalles: [c.enlace_videollamada ? `Videollamada: ${c.enlace_videollamada}` : "", `Cambiar o cancelar: ${absoluto}`].filter(Boolean).join("\n"),

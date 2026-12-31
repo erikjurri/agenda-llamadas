@@ -5,7 +5,7 @@
 //   · Una línea con una variable vacía no sale («La haces con {{closer}}.» desaparece si la llamada no tiene persona).
 //   · Con un interrogante, {{con_closer?}}, la variable vacía se quita y la línea se queda.
 // Cada evento puede cambiar el asunto y el texto de cada plantilla, o apagarla, desde el panel (docs/05-correos.md).
-import { cuandoEn, enlacesCalendario } from "./calendario.ts";
+import { cuandoEn, enlacesCalendario, tituloLlamada } from "./calendario.ts";
 import { ErrorGoogle, transporteOAuth, type Transporte } from "./google.ts";
 import { lugarDeZona } from "./paises.ts";
 import { conSuArticulo, diaMas, fechaEn, fechaLocal, HORA, horaLocal, MINUTO } from "./tiempo.ts";
@@ -352,7 +352,7 @@ export function variablesDe(d: {
   const fin = new Date(r.fin);
   const nombreCloser = r.closer_id && closer && r.asignacion === "asignada" ? closer.nombre : "";
   const enlace = enlaceVideollamada(r, evento, r.asignacion === "asignada" ? closer : null);
-  const titulo = `${evento.nombre}${nombreCloser ? ` con ${nombreCloser}` : ""}`;
+  const titulo = tituloLlamada(evento.nombre, nombreCloser);
   const detalles = [enlace ? `Videollamada: ${enlace}` : "", `Cambiar o cancelar: ${enlaceGestion(enlaces, r.gestion_token)}`].filter(Boolean).join("\n");
   const cal = enlacesCalendario({ titulo, inicio, fin, detalles, lugar: enlace || (evento.ubicacion === "presencial" ? evento.ubicacion_detalle : null) });
   const antes = d.antes && !Number.isNaN(Date.parse(d.antes)) ? new Date(d.antes) : null;

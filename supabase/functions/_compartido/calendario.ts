@@ -65,6 +65,10 @@ export function textoIcs(d: DatosCalendario): string {
     .join("\r\n");
 }
 
+/** Cómo se llama la llamada en el calendario de quien reserva. Si el nombre del evento ya dice con quién es, no se repite. */
+export const tituloLlamada = (evento: string, closer: string | null | undefined): string =>
+  closer && !evento.toLowerCase().includes(closer.toLowerCase()) ? `${evento} con ${closer}` : evento;
+
 /** Los enlaces para añadir la llamada a Google Calendar y a Outlook. */
 export function enlacesCalendario(e: { titulo: string; inicio: string | Date; fin: string | Date; detalles: string; lugar: string | null }): {
   google: string;

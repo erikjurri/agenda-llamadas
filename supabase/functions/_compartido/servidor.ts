@@ -5,7 +5,7 @@
 //   agenda-panel   el panel del equipo: eventos, personas, horarios, reservas, correos y ajustes (con sesión)
 //   agenda-correos la cola (cola.ts): correos, lo que quedó a medias y Google Calendar. La llama pg_cron cada pocos segundos
 import type { ReservaConContexto } from "./base.ts";
-import { textoIcs } from "./calendario.ts";
+import { textoIcs, tituloLlamada } from "./calendario.ts";
 import { TopeMinuto } from "./cache.ts";
 import { darVuelta } from "./cola.ts";
 import { type Cartero, variablesDe } from "./correos.ts";
@@ -282,7 +282,7 @@ export function icsDe(c: ReservaConContexto, deps: Pick<Deps, "funciones" | "web
   return textoIcs({
     uid: r.id,
     dominio,
-    titulo: `${c.evento.nombre}${v["con_closer"]}`,
+    titulo: tituloLlamada(c.evento.nombre, v["closer"]),
     inicio: new Date(r.inicio),
     fin: new Date(r.fin),
     detalles: [v["enlace_videollamada"] ? `Videollamada: ${v["enlace_videollamada"]}` : "", `Cambiar o cancelar: ${v["enlace_gestion"]}`].filter(Boolean).join("\n"),

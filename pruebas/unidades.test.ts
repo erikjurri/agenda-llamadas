@@ -2,7 +2,7 @@
 // respuestas del formulario y la caché. Sin base de datos.
 import { describe, expect, it } from "vitest";
 import { CacheAgenda, TopeMinuto } from "../supabase/functions/_compartido/cache.ts";
-import { enlacesCalendario, textoIcs } from "../supabase/functions/_compartido/calendario.ts";
+import { tituloLlamada, enlacesCalendario, textoIcs } from "../supabase/functions/_compartido/calendario.ts";
 import { type Horario, libresPorHora, porDias, tramosDe } from "../supabase/functions/_compartido/disponibilidad.ts";
 import { aUtc, conSuArticulo, fechaLocal, horaLocal, minutosDe } from "../supabase/functions/_compartido/tiempo.ts";
 import { PAISES } from "../supabase/functions/_compartido/paises.ts";
@@ -276,4 +276,10 @@ describe("los campos de día y hora del panel", () => {
     expect(aCampo("2027-01-06T00:00:00.000Z", "America/Mexico_City")).toBe("2027-01-05T18:00");
     expect([deCampo("", "Europe/Madrid"), aCampo(null, "Europe/Madrid")]).toEqual([null, ""]);
   });
+});
+
+it("el título del calendario no repite con quién es la llamada", () => {
+  expect(tituloLlamada("Sesión de Diagnóstico con Natasha Spirit", "Natasha")).toBe("Sesión de Diagnóstico con Natasha Spirit");
+  expect(tituloLlamada("Llamada de diagnóstico", "Ana")).toBe("Llamada de diagnóstico con Ana");
+  expect(tituloLlamada("Llamada de diagnóstico", "")).toBe("Llamada de diagnóstico");
 });
