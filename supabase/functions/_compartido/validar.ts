@@ -60,7 +60,8 @@ export function numeroLimpio(prefijo: string, numero: string): string {
   const [min, max] = paisDePrefijo(prefijo)?.cifras ?? [0, Infinity];
   const n = sinLoDeDentro(codigo, numero.replace(/\D/g, ""));
   const entero = n.replace(/^0+/, "");
-  if (n.length > max && entero.startsWith(codigo)) {
+  // Con tantas cifras como caben o más, y empezando por el prefijo de su país, lo de delante es el prefijo escrito sin el «+».
+  if (n.length >= max && entero.startsWith(codigo)) {
     const sin = sinLoDeDentro(codigo, entero.slice(codigo.length));
     if (sin.length >= min && sin.length <= max) return sin;
   }
