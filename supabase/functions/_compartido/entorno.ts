@@ -81,6 +81,7 @@ export function piezasDeEntorno(env: Entorno, rpc: Rpc) {
     azar: Math.random,
     log: (mensaje, detalle) => (detalle === undefined ? console.log(mensaje) : console.log(mensaje, JSON.stringify(detalle))),
     cache,
+    despues: seguir,
   };
   const origenes = (env["AGENDA_ORIGENES"] ?? "")
     .split(",")

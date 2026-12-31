@@ -8,7 +8,7 @@ import type { ReservaConContexto } from "./base.ts";
 import { textoIcs } from "./calendario.ts";
 import { TopeMinuto } from "./cache.ts";
 import { darVuelta } from "./cola.ts";
-import { type Cartero, correosDeSuceso, variablesDe } from "./correos.ts";
+import { type Cartero, variablesDe } from "./correos.ts";
 import {
   cancelar,
   comprobarCalendarios,
@@ -18,6 +18,7 @@ import {
   encolarCloser,
   enlacesDe,
   type EntradaReserva,
+  filasDeCorreo,
   horasLibres,
   nombreDeHueco,
   PLAZO,
@@ -113,7 +114,7 @@ export type OpcionesPublica = OpcionesHttp & {
   topeHoras?: number;
   /** Cuántas reservas por minuto puede intentar una misma conexión. */
   topeReservas?: number;
-  /** Cuántas reservas por hora puede hacer un mismo correo (cuenta en la base, vale para todos los servidores). */
+  /** Cuántas llamadas por hora se guardan con un mismo correo (cuenta en la base). Que se te adelanten y elegir otra hora no gasta ninguna. */
   topeCorreoHora?: number;
   /** Cuántas llamadas nuevas por hora se guardan desde una misma conexión (cuenta en la base). */
   topeConexionHora?: number;
@@ -140,13 +141,14 @@ export function servidorPublico(deps: Deps, o: OpcionesPublica = {}): (req: Requ
     // Un robot con un correo distinto cada vez podría llenar la agenda: a partir de cierto número por hora, esa conexión espera.
     const suyas = `conexion:${ip}`;
     if (!cambiar && (await deps.base.contador(suyas, 3600, false)) >= topeConexion) return json(req, o, { ok: false, motivo: "demasiadas", por: "conexion" }, 429, { "Retry-After": "3600" });
-    // El tope por correo cuenta cuando el correo ya está validado: un envío con un campo mal escrito, que no reserva nada,
-    // no gasta ninguno de los intentos de la hora.
+    // El tope por correo cuenta las llamadas que se guardan. En un directo, a la misma persona se le pueden adelantar muchas veces
+    // seguidas, y a la siguiente tiene que poder reservar.
+    let suCorreo: string | null = null;
     const r = await reservar(deps, entrada, cambiar, {
-      alValidar: async (email) => (await deps.base.contador(`reservar:${email}`, 3600)) <= topeCorreo,
+      alValidar: async (email) => (await deps.base.contador((suCorreo = `reservar:${email}`), 3600, false)) < topeCorreo,
     });
     if (r.ok) {
-      if (!cambiar) await deps.base.contador(suyas, 3600).catch(() => 0);
+      for (const clave of cambiar ? [] : [suyas, suCorreo]) if (clave) await deps.base.contador(clave, 3600).catch(() => 0);
       empujar(true);
       return json(req, o, respuestaConfirmada(r));
     }
@@ -404,7 +406,7 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
           if (final.reserva.asignacion === "asignada" && final.closer && final.closer.id !== antes?.id) {
             await encolarCloser(deps, "aviso_closer", final.reserva.id, final.closer, final.reserva.inicio, marca);
           }
-          if (antes && antes.id !== final.closer?.id) await encolarCloser(deps, "cancelacion_closer", final.reserva.id, antes, final.reserva.inicio, marca, "Se la ha pasado a otra persona del equipo.");
+          if (antes && antes.id !== final.closer?.id) await encolarCloser(deps, "cancelacion_closer", final.reserva.id, antes, final.reserva.inicio, marca, { motivo: "Se la ha pasado a otra persona del equipo." });
           return ok({ ok: hecho.hecho !== "error", resultado: hecho, error: hecho.hecho === "error" ? sinGoogle(hecho.error) : (hecho.error ?? null) });
         }
         case "reserva_cambiar_hora": {
@@ -414,19 +416,24 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
           if (Number.isNaN(inicio.getTime())) return ok({ ok: false, error: "Esa hora no es válida." });
           const fin = new Date(inicio.getTime() + c.evento.minutos * MINUTO);
           // «asignando» hasta que su evento esté a la hora nueva: si Google falla al moverlo, la cola lo vuelve a intentar.
-          const cambio = (await rpc("agenda_reserva_actualizar", { id: c.reserva.id, si_estado: "reservada", campos: { inicio: inicio.toISOString(), fin: fin.toISOString(), asignacion: "asignando" } })) as { ok: boolean; repetida?: boolean };
+          const horas = { inicio: inicio.toISOString(), fin: fin.toISOString() };
+          const marca = marcaDeCambio(deps, String(Date.parse(c.reserva.inicio)));
+          const seMueve = Date.parse(c.reserva.inicio) !== inicio.getTime();
+          // Mover el evento de Google puede tardar: los correos se guardan ya, con el cambio, por si el servidor se corta.
+          const correos = seMueve ? filasDeCorreo(deps, "cambiada", { ...c.reserva, ...horas }, c.closer, { antes: c.reserva, marca }) : [];
+          const cambio = (await rpc("agenda_reserva_actualizar", { id: c.reserva.id, si_estado: "reservada", campos: { ...horas, asignacion: "asignando" }, correos })) as { ok: boolean; repetida?: boolean };
           if (!cambio.ok) return ok({ ok: false, error: cambio.repetida ? "Esa persona ya tiene una llamada que se pisa con esa hora." : "La reserva ya no está activa." });
           deps.cache?.olvidar("ocupado|");
           const ahora = (await deps.base.leer({ id: c.reserva.id }))!;
           const hecho = await ponerAlDiaEvento(conPlazo(deps, PLAZO.panel), ahora);
           const final = (await deps.base.leer({ id: c.reserva.id }))!;
-          const marca = marcaDeCambio(deps, String(Date.parse(c.reserva.inicio)));
-          if (Date.parse(c.reserva.inicio) !== inicio.getTime()) {
-            // Los correos de la hora de antes ya no salen (sigueValiendo mira la hora); se programan los de la nueva.
+          if (seMueve) {
+            // Los correos de la hora de antes ya no salen (sigueValiendo mira la hora). Aquí se añade el de su persona del equipo si hasta
+            // ahora la llamada no estaba en su calendario.
             await programarCorreos(deps, "cambiada", final.reserva, final.closer, { antes: c.reserva, marca });
           } else if (c.reserva.asignacion !== "asignada" && final.reserva.asignacion === "asignada" && final.closer) {
             // La misma hora: no hay cambio que avisar, salvo a su persona si hasta ahora la llamada no estaba en su calendario.
-            await encolarCloser(deps, "aviso_closer", final.reserva.id, final.closer, final.reserva.inicio, marca);
+            await encolarCloser(deps, "aviso_closer", final.reserva.id, final.closer, final.reserva.inicio, marca, { siFalta: true });
           }
           return ok({ ok: hecho.hecho !== "error", resultado: hecho, error: hecho.hecho === "error" ? sinGoogle(hecho.error) : (hecho.error ?? null) });
         }
@@ -443,11 +450,7 @@ export function servidorPanel(deps: Deps, o: OpcionesPanel): (req: Request) => P
           if (c.reserva.estado !== "reservada") return ok({ ok: false, error: "Esa llamada está cancelada: no hay nada que apuntar." });
           if (b["resultado"] === "no_vino" && Date.parse(c.reserva.inicio) > deps.ahora().getTime()) return ok({ ok: false, error: "Esa llamada todavía no ha empezado." });
           const resultado = b["resultado"] === "asistio" || b["resultado"] === "no_vino" ? b["resultado"] : null;
-          await deps.base.actualizar(c.reserva.id, { resultado });
-          if (resultado === "no_vino") {
-            const fila = correosDeSuceso("no_vino", c.reserva, deps.ahora())[0]!;
-            await deps.base.encolar([{ ...fila, datos: { inicio_programado: c.reserva.inicio } }]);
-          }
+          await deps.base.actualizar(c.reserva.id, { resultado }, resultado === "no_vino" ? filasDeCorreo(deps, "no_vino", c.reserva, null) : []);
           return ok({ ok: true });
         }
         case "calendarios": {

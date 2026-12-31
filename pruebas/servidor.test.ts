@@ -192,6 +192,18 @@ describe("la página pública", () => {
     expect(delCorreo.cuerpo).toMatchObject({ motivo: "demasiadas", por: "correo" });
   });
 
+  it("a quien se le adelantan una y otra vez, en un directo, le deja seguir probando", async () => {
+    ctx = await preparar({ topeReservas: 100, topeCorreoHora: 2 });
+    await ctx.pedir("/reservar", ctx.formulario(1));
+    await ctx.pedir("/reservar", ctx.formulario(2));
+    // Las dos personas del equipo ya están ocupadas a esa hora.
+    for (let n = 0; n < 5; n++) {
+      const r = await ctx.pedir("/reservar", { ...ctx.formulario(3), clave_envio: `prueba-${n}` });
+      expect(r).toMatchObject({ estado: 409, cuerpo: { motivo: "ocupada" } });
+    }
+    expect((await ctx.pedir("/reservar", { ...ctx.formulario(3, "2026-12-09T09:00:00.000Z"), clave_envio: "la-buena" })).estado).toBe(200);
+  });
+
   it("solo deja llamar desde las webs de la lista cuando hay lista", async () => {
     ctx = await preparar({ origenes: ["https://tuweb.com"] });
     const deLaLista = await ctx.publico(new Request(`${BASE}/agenda/horas`, { method: "OPTIONS", headers: { origin: "https://tuweb.com" } }));

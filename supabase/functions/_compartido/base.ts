@@ -80,6 +80,9 @@ export type CamposReserva = Partial<{
   motivo_cancelacion: string | null;
 }>;
 
+/** Un correo para la cola. `si_falta`: no se programa si esa persona del equipo ya tiene un aviso de esa llamada a esa hora. */
+export type FilaCorreo = { clave: string; plantilla: string; reserva_id: string; para: string; enviar_en: string; datos: Record<string, unknown>; si_falta?: boolean };
+
 export type ReservaConContexto = { reserva: Reserva; evento: Evento; closer: Closer | null; ajustes: Ajustes };
 
 export type CorreoTomado = {
@@ -131,12 +134,13 @@ export function baseAgenda(rpc: Rpc) {
     async insertar(fila: FilaNueva): Promise<{ ok: true; id: string } | { ok: false; repetida: boolean; envio?: string | null }> {
       return (await rpc("agenda_reserva_insertar", fila)) as { ok: true; id: string } | { ok: false; repetida: boolean; envio?: string | null };
     },
-    async actualizar(id: string, campos: CamposReserva): Promise<void> {
-      await rpc("agenda_reserva_actualizar", { id, campos });
+    /** `correos`: los que causa ese cambio. Se guardan en la misma operación, así que un corte entre medias no deja a nadie sin saberlo. */
+    async actualizar(id: string, campos: CamposReserva, correos: FilaCorreo[] = []): Promise<void> {
+      await rpc("agenda_reserva_actualizar", { id, campos, ...(correos.length ? { correos } : {}) });
     },
     /** Lo mismo, solo si la reserva sigue como estaba. false: ha cambiado entre medias y no se guarda nada. */
-    async cambiarSi(id: string, campos: CamposReserva, si: SiSigueIgual): Promise<boolean> {
-      return ((await rpc("agenda_reserva_actualizar", { id, campos, ...si })) as { ok?: boolean } | null)?.ok === true;
+    async cambiarSi(id: string, campos: CamposReserva, si: SiSigueIgual, correos: FilaCorreo[] = []): Promise<boolean> {
+      return ((await rpc("agenda_reserva_actualizar", { id, campos, ...si, ...(correos.length ? { correos } : {}) })) as { ok?: boolean } | null)?.ok === true;
     },
     async leer(por: { id?: string; token?: string; clave_envio?: string }): Promise<ReservaConContexto | null> {
       return (await rpc("agenda_reserva_leer", por)) as ReservaConContexto | null;
@@ -163,7 +167,7 @@ export function baseAgenda(rpc: Rpc) {
       const r = (await rpc("agenda_contador", { clave, segundos, sumar })) as { n: number } | null;
       return r?.n ?? 0;
     },
-    async encolar(filas: { clave: string; plantilla: string; reserva_id: string; para: string; enviar_en: string; datos: Record<string, unknown> }[]): Promise<void> {
+    async encolar(filas: FilaCorreo[]): Promise<void> {
       if (filas.length) await rpc("agenda_correos_encolar", { filas });
     },
     async tomarCorreos(limite: number): Promise<CorreoTomado[]> {
@@ -196,6 +200,14 @@ export function baseAgenda(rpc: Rpc) {
     },
     async calendarioLeido(p: { calendario: string; hasta?: string | null; pronto?: boolean; cambios?: boolean; problema?: string | null }): Promise<void> {
       await rpc("agenda_calendario_leido", p);
+    },
+    /** Deja en la base lo que se acaba de leer de Google, para los demás servidores. `datos` llega con la siguiente visita, en `leido`. */
+    async guardarLeido(p: { que: string; clave: string; en: string; datos: unknown }): Promise<void> {
+      await rpc("agenda_google_guardar", p);
+    },
+    /** Los eventos de los que no se sabe lo ocupado desde hace diez minutos. */
+    async porLeer(): Promise<string[]> {
+      return ((await rpc("agenda_google_por_leer", {})) ?? []) as string[];
     },
     async salud(): Promise<Salud> {
       return (await rpc("agenda_salud", {})) as Salud;

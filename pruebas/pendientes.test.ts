@@ -138,6 +138,8 @@ describe("un evento que Google no deja borrar", () => {
     // Solo puede la misma persona, así que su evento se mueve.
     const otro = ctx.google.calendarios.map((c) => c.id).find((c) => c !== calendario)!;
     ctx.google.ocupadoExtra.set(otro, [{ inicio: Date.parse(MIERCOLES_10), fin: Date.parse(MIERCOLES_10) + 45 * 60_000 }]);
+    // Sin nada guardado de Google, para que vea esa cita en el momento.
+    delete ctx.deps.cache;
     const b = await ctx.hacer(1, MIERCOLES_10, { token: a.token, clave_envio: "cambio-1" });
     expect((await ctx.fila(b.reserva.id)).google_evento_id).toBe(evento);
     // El servidor se cortó antes de quitárselo a la reserva de antes.
@@ -290,7 +292,7 @@ describe("los avisos de los cambios hechos en el panel", () => {
     expect(ctx.google.eventos.size).toBe(1);
   });
 
-  it("si Google falla al cambiar la hora, la cola mueve el evento después y avisa a quien la atiende", async () => {
+  it("si Google falla al cambiar la hora, los avisos salen igual, uno a cada lado, y la cola mueve el evento después", async () => {
     const a = await ctx.hacer(1, MARTES_10);
     ctx.google.fallar = "todo";
     expect((await ctx.enPanel("reserva_cambiar_hora", { id: a.reserva.id, inicio: JUEVES_10 })).ok).toBe(false);
@@ -301,9 +303,8 @@ describe("los avisos de los cambios hechos en el panel", () => {
     expect(await terminarPendientes(ctx.deps)).toMatchObject({ reservas_retomadas: 1 });
     expect([...ctx.google.eventos.values()].map((e) => e.inicio.toISOString())).toEqual([JUEVES_10]);
     expect((await ctx.fila(a.reserva.id)).asignacion).toBe("asignada");
-    expect((await ctx.correos("aviso_closer")).filter((c) => new Date(c.datos.inicio_programado ?? 0).toISOString() === JUEVES_10)).toHaveLength(1);
-    // Y la persona no recibe el cambio dos veces.
-    expect(await ctx.correos("cambio")).toHaveLength(1);
+    const deEsaHora = (await ctx.correos()).filter((c) => new Date(c.datos.inicio_programado ?? 0).toISOString() === JUEVES_10);
+    expect(deEsaHora.map((c) => c.plantilla).filter((p) => !p.startsWith("recordatorio")).sort()).toEqual(["cambio", "cambio_closer"]);
   });
 });
 

@@ -112,6 +112,8 @@ export type DatosAgenda = {
   ajustes: Ajustes;
   /** Sube cada vez que se libera o cambia algo en un calendario: lo guardado de Google con otra versión ya no vale. */
   version?: number | string | null;
+  /** Lo último que leyó de Google cualquier servidor: la lista de calendarios y lo ocupado en los días de este evento. */
+  leido?: { clave: string; en: string; datos: unknown }[];
 };
 
 export type EstadoReserva = "reservada" | "cancelada";

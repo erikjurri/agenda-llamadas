@@ -3,11 +3,12 @@
 //   1. termina lo que quedó a medias con Google (reservar.ts),
 //   2. lee lo que se ha tocado en Google Calendar: una llamada movida, borrada o contestada allí cambia también aquí,
 //   3. manda los correos que ya tocan, al ritmo que admite el proveedor y lo urgente primero.
-// Y vuelve a empezar hasta que no queda nada o se acaba su tiempo.
+// Y vuelve a empezar hasta que no queda nada o se acaba su tiempo. Al final, si hace diez minutos que nadie ha leído lo ocupado de los días
+// que se ofrecen, lo lee y lo deja en la base.
 import type { CalendarioPorLeer } from "./base.ts";
 import { type Cartero, componer, ErrorCorreo, type NombrePlantilla, NOMBRES_PLANTILLAS, sigueValiendo, tipoDeFallo, variablesDe } from "./correos.ts";
 import { ErrorGoogle, type EventoTocado, type GoogleCalendar, PERMISO_RETIRADO, reintentable } from "./google.ts";
-import { conPlazo, descripcionDe, type Deps, enlacesDe, type InformePendientes, motivoDe, PLAZO, programarCorreos, terminarPendientes } from "./reservar.ts";
+import { conPlazo, descripcionDe, type Deps, enlacesDe, filasDeCorreo, type InformePendientes, motivoDe, PLAZO, refrescarOcupado, terminarPendientes } from "./reservar.ts";
 import { MINUTO, zonaValida } from "./tiempo.ts";
 import type { Closer } from "./tipos.ts";
 
@@ -247,12 +248,14 @@ async function aplicarCambios(
       }
       // Hacia el pasado no se mueve una llamada. Lo demás se confirma leyendo el evento, por si ha vuelto a cambiar.
       if (t.inicio <= deps.ahora().getTime() || (await google.inicioEvento(c.calendario, t.id)) !== t.inicio) continue;
-      if (!(await deps.base.cambiarSi(r.id, campos, si))) continue;
+      const antes = await deps.base.leer({ id: r.id });
+      if (!antes) continue;
+      const nueva = { ...antes, reserva: { ...antes.reserva, ...campos } };
+      // El correo con la hora nueva se guarda con el cambio. La mueve su dueña: a ella no hace falta decírselo.
+      const correos = filasDeCorreo(deps, "cambiada", nueva.reserva, null, { antes: { ...antes.reserva, inicio: r.inicio }, marca: `google-${Date.parse(r.inicio)}-${Math.floor(deps.ahora().getTime() / MINUTO)}` });
+      if (!(await deps.base.cambiarSi(r.id, campos, si, correos))) continue;
       informe.movidas += 1;
       salida.cambios = true;
-      const nueva = (await deps.base.leer({ id: r.id }))!;
-      // La mueve su dueña: a ella no hace falta decírselo.
-      await programarCorreos(deps, "cambiada", nueva.reserva, null, { antes: { ...nueva.reserva, inicio: r.inicio }, marca: `google-${Date.parse(r.inicio)}-${Math.floor(deps.ahora().getTime() / MINUTO)}` });
       // La descripción del evento dice la hora de la llamada: se rehace, sin avisar otra vez a nadie.
       await google
         .moverEvento(c.calendario, t.id, new Date(t.inicio), new Date(t.fin), nueva.evento.zona, false, descripcionDe(deps, nueva))
@@ -276,9 +279,9 @@ async function cancelarDesdeGoogle(deps: Deps, google: GoogleCalendar, calendari
     return false;
   }
   const antes = await deps.base.leer({ id: r.id });
-  if (!antes || !(await deps.base.cambiarSi(r.id, { estado: "cancelada", cancelada_por: "equipo", google_evento_id: null, google_calendario: null }, si))) return false;
-  await programarCorreos(deps, "cancelada", { ...antes.reserva, estado: "cancelada", cancelada_por: "equipo" }, null);
-  return true;
+  if (!antes) return false;
+  const correos = filasDeCorreo(deps, "cancelada", { ...antes.reserva, estado: "cancelada", cancelada_por: "equipo" }, null);
+  return await deps.base.cambiarSi(r.id, { estado: "cancelada", cancelada_por: "equipo", google_evento_id: null, google_calendario: null }, si, correos);
 }
 
 // ───────────────────────── La vuelta ─────────────────────────
@@ -290,8 +293,11 @@ export type InformeVuelta = InformeCorreos & {
   calendarios: InformeCalendarios | null;
 };
 
-/** Lo que dura una vuelta como mucho, en segundos. Supabase corta una función a los 150. */
-export const SEGUNDOS_VUELTA = 100;
+/**
+ * Lo que dura una vuelta como mucho, en segundos. En el plan gratis de Supabase cada copia de la función vive 150 y deja de recibir peticiones a la
+ * mitad: una vuelta que empieza justo entonces tiene 75, y en ellos caben estos y lo que tarde lo último que empiece (PLAZO.cola).
+ */
+export const SEGUNDOS_VUELTA = 50;
 
 const sumar = <T extends object>(a: T | null, b: T | null): T | null => {
   if (!a || !b) return a ?? b;
@@ -300,13 +306,21 @@ const sumar = <T extends object>(a: T | null, b: T | null): T | null => {
   return s as T;
 };
 
+/** Lo ocupado de los días que se ofrecen, si hace diez minutos que no lo lee nadie. Con visitas ya lo leen ellas. */
+async function refrescar(deps: Deps, hasta: number): Promise<void> {
+  for (const slug of await deps.base.porLeer()) {
+    if (Date.now() >= hasta) return;
+    await refrescarOcupado(deps, slug);
+  }
+}
+
 /** Da una vuelta a la cola. Una sola a la vez: si otra está en marcha, vuelve sin hacer nada. */
 export async function darVuelta(deps: Deps, cartero: Cartero | null, o: { segundos?: number; lote?: number } = {}): Promise<InformeVuelta> {
   const segundos = o.segundos ?? SEGUNDOS_VUELTA;
   const nada: InformeCorreos = { tomados: 0, enviados: 0, saltados: 0, errores: 0, esperan: 0, parados: null };
   const quien = crypto.randomUUID();
   // El turno dura algo más que la vuelta: lo que pueda tardar lo último que empiece. Si este servidor se corta, caduca solo.
-  if (!(await deps.base.turno(quien, segundos + 40))) return { ...nada, ocupada: true, pendientes: null, calendarios: null };
+  if (!(await deps.base.turno(quien, segundos + 25))) return { ...nada, ocupada: true, pendientes: null, calendarios: null };
   const hasta = Date.now() + segundos * 1000;
   const sin = (que: string) => (e: unknown) => {
     deps.log(`[agenda] error en la cola: ${que}`, motivoDe(e));
@@ -327,6 +341,8 @@ export async function darVuelta(deps: Deps, cartero: Cartero | null, o: { segund
       const hecho = (p?.eventos_borrados ?? 0) + (p?.reservas_retomadas ?? 0) + (m ? m.tomados - m.esperan : 0);
       if (hecho === 0 || Date.now() >= hasta - 1_000) break;
     }
+    // Solo si Google acaba de contestar: con Google caído sería esperarle para nada.
+    if (calendarios?.leidos && !calendarios.fallos) await refrescar(deps, hasta).catch(sin("lo ocupado de los próximos días"));
   } finally {
     await deps.base.soltarTurno(quien).catch(() => undefined);
   }

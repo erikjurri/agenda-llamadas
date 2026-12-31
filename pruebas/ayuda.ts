@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { baseAgenda, rpcSql, type Rpc } from "../supabase/functions/_compartido/base.ts";
 import { CacheAgenda } from "../supabase/functions/_compartido/cache.ts";
-import { ErrorGoogle, type EntradaLista, type EventoNuevo, type EventoTocado, type GoogleCalendar, type HuecosLeidos, PERMISO_RETIRADO } from "../supabase/functions/_compartido/google.ts";
+import { ErrorGoogle, idEvento, type EntradaLista, type EventoNuevo, type EventoTocado, type GoogleCalendar, type HuecosLeidos, PERMISO_RETIRADO } from "../supabase/functions/_compartido/google.ts";
 import { parecidoAlHueco } from "../supabase/functions/_compartido/huecos.ts";
 import type { Deps } from "../supabase/functions/_compartido/reservar.ts";
 
@@ -174,7 +174,7 @@ export class GoogleDeMentira implements GoogleCalendar {
   async crearEvento(calendario: string, e: EventoNuevo) {
     this.llamadas.crear += 1;
     this.comprobar("crear");
-    const id = `ev${e.peticion.replace(/-/g, "")}`;
+    const id = idEvento(e.peticion);
     const ya = this.eventos.get(id);
     if (ya) return { id, meet_url: ya.meet_url };
     const meet_url = e.meet && !this.salaTarda ? `https://meet.google.com/${id.slice(2, 5)}-${id.slice(5, 9)}-${id.slice(9, 12)}` : null;

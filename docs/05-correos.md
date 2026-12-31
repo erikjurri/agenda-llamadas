@@ -132,7 +132,7 @@ Los correos se guardan en `agenda_correos` con su hora de envío y una clave ún
 - la propia agenda la llama después de cada reserva, cambio o cancelación desde la página, para que el correo llegue en segundos;
 - si pg_cron lleva 3 minutos sin ponerla en marcha y hay trabajo, la llama una visita a la página de reservar.
 
-Solo hay una vuelta a la vez, de 100 segundos como mucho. En ella, la función:
+Solo hay una vuelta a la vez, de 50 segundos como mucho. En ella, la función:
 
 1. termina lo que quedó a medias con Google y lee lo que se ha tocado en Google Calendar;
 2. toma los correos que ya tocan de 10 en 10, lo urgente primero: el recordatorio de 1 hora; después la confirmación, el cambio, el enlace y la cancelación; el recordatorio de 24 horas, «no vino» y, al final, los avisos al equipo;

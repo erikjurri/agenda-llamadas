@@ -78,6 +78,72 @@ begin
   return v;
 end $$;
 
+-- Una llamada que se cancela mientras se estaba creando su evento: si el servidor se cortó justo después de crearlo, nadie apuntó que está
+-- en el calendario. Su id se sabe (el de la reserva sin guiones, idEvento en google.ts), así que se manda borrar por si existe.
+create or replace function public.agenda_evento_a_medias() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.agenda_eventos_por_borrar (calendario, evento_google, avisar, reserva_id, inicio, proximo)
+  select k.calendario, replace(new.id::text, '-', ''), e.invitar_google, new.id, greatest(new.inicio, now() + interval '1 day'), now() + interval '2 minutes'
+    from public.agenda_closers k, public.agenda_eventos e
+   where k.id = new.closer_id and k.calendario is not null and e.id = new.evento_id
+  on conflict (calendario, evento_google) do nothing;
+  return null;
+end $$;
+drop trigger if exists agenda_evento_a_medias on public.agenda_reservas;
+create trigger agenda_evento_a_medias after update on public.agenda_reservas
+  for each row when (old.estado = 'reservada' and new.estado = 'cancelada' and new.google_evento_id is null and new.closer_id is not null
+                     and new.asignacion in ('asignando', 'sin_closer'))
+  execute function public.agenda_evento_a_medias();
+
+-- Las reservas canceladas que todavía conservan su evento dos minutos después: el servidor se cortó antes de borrarlo. En un cambio de hora,
+-- ese evento puede estar ya a la hora nueva, así que se borra aunque la hora de antes haya pasado.
+create or replace function public.agenda_reservas_con_evento_suelto() returns setof public.agenda_reservas
+language sql stable set search_path = public as $$
+  select r.* from public.agenda_reservas r
+  where r.estado = 'cancelada' and r.google_evento_id is not null and r.google_calendario is not null and r.cancelada_en < now() - interval '2 minutes'
+    and (r.inicio > now() or (r.cancelada_por = 'cambio_de_hora' and r.cancelada_en > now() - interval '1 day'))
+$$;
+
+-- Toma los eventos que toca borrar ahora, con los de esas reservas. El evento que ya usa otra reserva viva no se toca: es el de un cambio
+-- de hora que se movió de sitio. Cada intento deja el siguiente para dentro de diez minutos.
+create or replace function public.agenda_eventos_sobrantes_tomar(_p jsonb) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare v jsonb;
+begin
+  with sueltas as (
+    select r.id, r.google_calendario, r.google_evento_id, r.inicio, e.invitar_google
+    from public.agenda_reservas r
+    join public.agenda_eventos e on e.id = r.evento_id
+    where r.id in (select s.id from public.agenda_reservas_con_evento_suelto() s)
+    for update of r skip locked),
+  apuntadas as (
+    insert into public.agenda_eventos_por_borrar (calendario, evento_google, avisar, reserva_id, inicio)
+    select s.google_calendario, s.google_evento_id, s.invitar_google, s.id, greatest(s.inicio, now() + interval '1 day') from sueltas s
+    on conflict (calendario, evento_google) do nothing)
+  update public.agenda_reservas r set google_evento_id = null, google_calendario = null
+    from sueltas s where r.id = s.id;
+
+  delete from public.agenda_eventos_por_borrar b
+   where b.inicio <= now()
+      or exists (select 1 from public.agenda_reservas r
+                 where r.estado = 'reservada' and r.google_evento_id = b.evento_google and r.google_calendario = b.calendario);
+
+  with elegidos as (
+    select b.calendario, b.evento_google from public.agenda_eventos_por_borrar b
+    where b.proximo <= now()
+    order by b.proximo
+    limit greatest(1, least(50, coalesce((_p ->> 'limite')::int, 20)))
+    for update skip locked),
+  tomados as (
+    update public.agenda_eventos_por_borrar b
+       set intentos = b.intentos + 1, proximo = now() + interval '10 minutes'
+      from elegidos e where b.calendario = e.calendario and b.evento_google = e.evento_google
+    returning b.*)
+  select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) into v from tomados t;
+  return v;
+end $$;
+
 -- ───────────────────────── 2. La cola ─────────────────────────
 
 -- Una sola fila: quién está dando la vuelta y qué le pasa a cada proveedor. Los correos se paran enteros cuando la cuenta llega a su
@@ -149,6 +215,28 @@ language sql immutable as $$
               when _plantilla = 'recordatorio_24h' then 2
               when _plantilla = 'no_vino' then 3
               else 4 end
+$$;
+
+-- Programa correos. La misma reserva y la misma plantilla no salen dos veces para la misma hora (la clave lleva la hora). Con `si_falta`,
+-- tampoco si quien la atiende ya tiene un aviso de esa llamada a esa hora, sea de una nueva o de un cambio.
+create or replace function public.agenda_correos_encolar(_p jsonb) returns jsonb
+language sql volatile security definer set search_path = public as $$
+  with nuevos as (
+    insert into public.agenda_correos (clave, plantilla, reserva_id, para, enviar_en, datos)
+    select case when nullif(f -> 'datos' ->> 'inicio_programado', '') is not null
+                then (f ->> 'clave') || '@' || floor(extract(epoch from (f -> 'datos' ->> 'inicio_programado')::timestamptz))::bigint
+                else f ->> 'clave' end,
+           f ->> 'plantilla', (f ->> 'reserva_id')::uuid, f ->> 'para', (f ->> 'enviar_en')::timestamptz,
+           coalesce(f -> 'datos', '{}'::jsonb)
+    from jsonb_array_elements(coalesce(_p -> 'filas', '[]'::jsonb)) f
+    where not coalesce((f ->> 'si_falta')::boolean, false)
+       or not exists (select 1 from public.agenda_correos c
+                      where c.reserva_id = (f ->> 'reserva_id')::uuid and c.plantilla in ('aviso_closer', 'cambio_closer') and c.estado <> 'saltado'
+                        and c.datos ->> 'closer_programado' = f -> 'datos' ->> 'closer_programado'
+                        and (c.datos ->> 'inicio_programado')::timestamptz = (f -> 'datos' ->> 'inicio_programado')::timestamptz)
+    on conflict (clave) do nothing
+    returning 1)
+  select jsonb_build_object('n', count(*)) from nuevos
 $$;
 
 -- Toma los correos que ya tocan, lo urgente primero. Con los correos parados no toma ninguno. Lo que lleva 8 intentos y se quedó
@@ -250,6 +338,34 @@ exception when others then
   null;
 end $$;
 
+-- Lo último que se leyó de Google, para todos los servidores. Cada copia de la función vive un par de minutos y empieza sin memoria: con esto,
+-- las que arrancan de golpe en un directo enseñan las horas sin preguntar todas, y si Google no contesta se sabe qué estaba ocupado.
+create table if not exists public.agenda_google_leido (
+  -- «lista» (los calendarios de la cuenta) o el id de un evento (lo ocupado en los días que ofrece).
+  que text primary key,
+  -- Con qué nombre lo guarda el servidor: lleva la versión de la base, los días y los calendarios.
+  clave text not null,
+  en timestamptz not null,
+  datos jsonb not null
+);
+
+create or replace function public.agenda_google_guardar(_p jsonb) returns void
+language sql volatile security definer set search_path = public as $$
+  insert into public.agenda_google_leido as g (que, clave, en, datos)
+  values (left(_p ->> 'que', 200), _p ->> 'clave', least((_p ->> 'en')::timestamptz, now()), _p -> 'datos')
+  on conflict (que) do update set clave = excluded.clave, en = excluded.en, datos = excluded.datos where g.en <= excluded.en;
+$$;
+
+-- Los eventos de los que no se sabe lo ocupado desde hace diez minutos: la cola lo lee en su vuelta, haya o no visitas.
+create or replace function public.agenda_google_por_leer(_p jsonb) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(e.slug order by e.slug), '[]'::jsonb) from public.agenda_eventos e
+   where e.activo and not exists (select 1 from public.agenda_ajustes a where a.huecos_por = 'calendario')
+     and exists (select 1 from public.agenda_evento_closers ec join public.agenda_closers c on c.id = ec.closer_id
+                  where ec.evento_id = e.id and ec.activo and c.activo and c.calendario is not null)
+     and not exists (select 1 from public.agenda_google_leido g where g.que = e.id::text and g.en > now() - interval '10 minutes');
+$$;
+
 -- El evento de una llamada cancelada o movida ya no está en el calendario: su hora vuelve a estar libre.
 create or replace function public.agenda_evento_soltado() returns trigger
 language plpgsql security definer set search_path = public as $$
@@ -340,7 +456,8 @@ begin
 end $$;
 
 -- Cambia campos de una reserva. Además de `si_estado`: `si_inicio` y `si_evento` (solo si sigue a esa hora y con ese evento de Google, para
--- que dos cambios a la vez no se deshagan el uno al otro) y `forzar` (aunque se pise con otra llamada).
+-- que dos cambios a la vez no se deshagan el uno al otro), `forzar` (aunque se pise con otra llamada) y `correos` (los que causa el cambio:
+-- se guardan en la misma operación, así que quien reservó se entera aunque el servidor se corte justo después).
 create or replace function public.agenda_reserva_actualizar(_p jsonb) returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
 declare
@@ -379,6 +496,14 @@ begin
     return jsonb_build_object('ok', false, 'repetida', true);
   end;
   if v.id is null then return jsonb_build_object('ok', false, 'repetida', false); end if;
+  if jsonb_typeof(_p -> 'correos') = 'array' then
+    begin
+      perform public.agenda_correos_encolar(jsonb_build_object('filas', _p -> 'correos'));
+    exception when others then
+      -- Un correo que no vale no impide el cambio.
+      raise warning 'agenda: no se han podido programar los correos de un cambio: %', sqlerrm;
+    end;
+  end if;
   return jsonb_build_object('ok', true, 'reserva', to_jsonb(v));
 end $$;
 
@@ -417,7 +542,10 @@ begin
         and (r.closer_id in (select ec.closer_id from public.agenda_evento_closers ec where ec.evento_id = e.id)
              or (r.closer_id is null and r.evento_id = e.id))), '[]'::jsonb),
     'ajustes', public.agenda_ajustes_json(),
-    'version', (select case when v.is_called then v.last_value else 0 end from public.agenda_version v));
+    'version', (select case when v.is_called then v.last_value else 0 end from public.agenda_version v),
+    'leido', coalesce((
+      select jsonb_agg(jsonb_build_object('clave', g.clave, 'en', g.en, 'datos', g.datos))
+      from public.agenda_google_leido g where g.que in ('lista', e.id::text) and g.en > now() - interval '1 day'), '[]'::jsonb));
 end $$;
 
 -- El campo nuevo se guarda con los demás del evento, sin volver a escribir agenda_evento_guardar entera. Con `como`, el de otro evento (al
@@ -447,7 +575,7 @@ language sql stable security definer set search_path = public as $$
       and not exists (select 1 from public.agenda_cola q where q.id = 1 and q.correo_hasta > now()))
     or exists (select 1 from public.agenda_faltas() f where f.desde <= now())
     or exists (select 1 from public.agenda_eventos_por_borrar b where b.proximo <= now() and b.inicio > now())
-    or exists (select 1 from public.agenda_reservas r where r.estado = 'cancelada' and r.google_evento_id is not null and r.cancelada_en < now() - interval '2 minutes' and r.inicio > now())
+    or exists (select 1 from public.agenda_reservas_con_evento_suelto())
     or exists (select 1 from public.agenda_closers k left join public.agenda_calendarios_leidos l on l.calendario = k.calendario
                where k.calendario is not null and k.activo
                  and (l.calendario is null or l.intentado_en <= now() - case when exists (
@@ -609,6 +737,7 @@ end $$;
 
 alter table public.agenda_cola enable row level security;
 alter table public.agenda_calendarios_leidos enable row level security;
+alter table public.agenda_google_leido enable row level security;
 
 do $$
 declare
@@ -618,18 +747,18 @@ declare
 begin
   for f in select p.oid::regprocedure as firma from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname = any (array[
-             'agenda_faltas', 'agenda_reservas_a_medias', 'agenda_cola_turno', 'agenda_cola_soltar', 'agenda_cola_apuntar', 'agenda_correo_orden',
-             'agenda_correos_tomar', 'agenda_correos_devolver', 'agenda_correos_liberar', 'agenda_correos_resultado', 'agenda_calendarios_por_leer',
+             'agenda_faltas', 'agenda_reservas_a_medias', 'agenda_evento_a_medias', 'agenda_reservas_con_evento_suelto', 'agenda_eventos_sobrantes_tomar', 'agenda_cola_turno', 'agenda_cola_soltar', 'agenda_cola_apuntar', 'agenda_correo_orden',
+             'agenda_correos_encolar', 'agenda_correos_tomar', 'agenda_correos_devolver', 'agenda_correos_liberar', 'agenda_correos_resultado', 'agenda_calendarios_por_leer',
              'agenda_calendario_leido', 'agenda_sin_solape', 'agenda_reserva_actualizar', 'agenda_datos', 'agenda_evento_dias', 'agenda_hay_trabajo',
              'agenda_salud', 'agenda_pulso_latir', 'agenda_horas_cambian', 'agenda_evento_soltado', 'agenda_evento_sobrante_borrado',
-             'agenda_cola_llave', 'agenda_reserva_insertar']) loop
+             'agenda_cola_llave', 'agenda_reserva_insertar', 'agenda_google_guardar', 'agenda_google_por_leer']) loop
     execute format('revoke all on function %s from public', f.firma);
     if con_roles then
       execute format('revoke all on function %s from anon, authenticated', f.firma);
       execute format('grant execute on function %s to service_role', f.firma);
     end if;
   end loop;
-  foreach t in array array['agenda_cola', 'agenda_calendarios_leidos'] loop
+  foreach t in array array['agenda_cola', 'agenda_calendarios_leidos', 'agenda_google_leido'] loop
     execute format('revoke all on public.%I from public', t);
     if con_roles then
       execute format('revoke all on public.%I from anon, authenticated', t);

@@ -1,5 +1,6 @@
 // Lo que comparten las pruebas de los días de mucha gente (enero-*.test.ts): la base y el código van con la misma hora, y
 // `pasan(minutos)` adelanta los dos relojes.
+import { CacheAgenda } from "../supabase/functions/_compartido/cache.ts";
 import { darVuelta } from "../supabase/functions/_compartido/cola.ts";
 import type { Cartero, Envio } from "../supabase/functions/_compartido/correos.ts";
 import { reservar } from "../supabase/functions/_compartido/reservar.ts";
@@ -8,6 +9,7 @@ import { AHORA, baseDePrueba, depsDePrueba, GoogleDeMentira, persona, sembrar } 
 export const LUNES_16 = "2026-12-07T15:00:00.000Z";
 export const MARTES_10 = "2026-12-08T09:00:00.000Z";
 export const MIERCOLES_10 = "2026-12-09T09:00:00.000Z";
+export const JUEVES_10 = "2026-12-10T09:00:00.000Z";
 export const BASE = "https://prueba.supabase.co/functions/v1";
 export const HORA = 3_600_000;
 
@@ -31,7 +33,8 @@ export async function preparar(o: { personas?: number; evento?: Record<string, u
   const s = await sembrar(rpc, { personas: o.personas ?? 1, ...(o.evento ? { evento: o.evento } : {}) });
   const google = new GoogleDeMentira(["persona1@ejemplo.com", "persona2@ejemplo.com"]);
   google.reloj = () => reloj().getTime();
-  const deps = depsDePrueba(rpc, google, AHORA, { ahora: reloj });
+  // Lo guardado de Google caduca con el mismo reloj.
+  const deps = depsDePrueba(rpc, google, AHORA, { ahora: reloj, cache: new CacheAgenda(() => reloj().getTime()) });
   const buzon = new Buzon();
   const vuelta = () => darVuelta(deps, buzon);
   const hacer = async (i: number, inicio: string) => {
