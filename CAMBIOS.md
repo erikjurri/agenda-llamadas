@@ -64,6 +64,7 @@ Tu `GOOGLE_REFRESH_TOKEN` sigue valiendo. Si envías por Gmail y quieres separar
 
 ### Página de reservar
 
+- Si quedan cinco semanas o menos con horas, el calendario las enseña seguidas aunque cambie el mes. Con más, va mes a mes con sus flechas.
 - En el móvil las horas salen debajo del calendario, con la zona horaria debajo de la fecha elegida.
 - Las 12:00 salen en «Mañana» y las horas se escriben con am y pm en las zonas de América.
 - `datosIniciales` admite nombre, correo, teléfono y respuestas que tu web ya tiene, con un resumen y «Cambiar».

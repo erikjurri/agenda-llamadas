@@ -88,6 +88,7 @@ function franjaDe(iso: string, zona: string): "madrugada" | "manana" | "tarde" |
 
 const NOMBRES_MES = Array.from({ length: 12 }, (_, i) => new Intl.DateTimeFormat("es-ES", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2026, i, 15))));
 const INICIALES = ["L", "M", "X", "J", "V", "S", "D"];
+const DIA_MS = 86_400_000;
 const NOMBRES_DIA = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
 
 /** «+34 600 11 22 33» escrito entero en el campo del número: se separa el prefijo. */
@@ -687,6 +688,48 @@ function Mes(p: {
     const d = new Date(Date.UTC(anio, mes - 1 + n, 1));
     p.setMes({ anio: d.getUTCFullYear(), mes: d.getUTCMonth() + 1 });
   };
+  // Con cinco semanas o menos por delante salen todas seguidas, aunque cambie el mes: a final de mes, los días libres del
+  // siguiente quedaban escondidos detrás de la flecha. Con más, va mes a mes.
+  const lunes = Date.parse(`${p.primero}T00:00:00Z`) - ((new Date(`${p.primero}T00:00:00Z`).getUTCDay() + 6) % 7) * DIA_MS;
+  const semanas = Math.floor((Date.parse(`${p.ultimo}T00:00:00Z`) - lunes) / (7 * DIA_MS)) + 1;
+  if (semanas <= 5) {
+    const nombre = (d: string) => `${NOMBRES_MES[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
+    const titulo = nombre(p.primero) === nombre(p.ultimo) ? nombre(p.primero) : `${nombre(p.primero)} y ${nombre(p.ultimo)}`;
+    return (
+      <div className="ag-mes">
+        <div className="ag-mes-cabecera ag-seguidas">
+          <span className="ag-mes-nombre">{titulo}</span>
+        </div>
+        <div className="ag-rejilla" role="group" aria-label={titulo}>
+          {INICIALES.map((l, i) => (
+            <span key={l} className="ag-dia-semana" aria-hidden="true" title={NOMBRES_DIA[i]}>
+              {l}
+            </span>
+          ))}
+          {Array.from({ length: semanas * 7 }, (_, i) => {
+            const k = new Date(lunes + i * DIA_MS).toISOString().slice(0, 10);
+            // Los días de un mes que no está en el título, en el que no queda ninguna hora, se dejan en blanco.
+            if (k.slice(0, 7) < p.primero.slice(0, 7) || k.slice(0, 7) > p.ultimo.slice(0, 7)) return <span key={k} aria-hidden="true" />;
+            const libre = p.libres.has(k);
+            const elegido = p.dia === k;
+            return (
+              <button
+                key={k}
+                type="button"
+                className={`ag-dia ${libre ? "ag-libre" : ""} ${elegido ? "ag-elegido" : ""}`}
+                disabled={!libre}
+                aria-pressed={elegido}
+                aria-label={`${NOMBRES_DIA[i % 7]} ${Number(k.slice(8))} de ${NOMBRES_MES[Number(k.slice(5, 7)) - 1]}${libre ? "" : ", sin horas"}`}
+                onClick={() => p.elegir(k)}
+              >
+                {Number(k.slice(8))}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
   const hayAntes = `${anio}-${String(mes).padStart(2, "0")}` > p.primero.slice(0, 7);
   const hayDespues = `${anio}-${String(mes).padStart(2, "0")}` < p.ultimo.slice(0, 7);
   return (
