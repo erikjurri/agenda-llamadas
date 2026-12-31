@@ -7,6 +7,7 @@
 --   4. Si los días que se ofrecen se llenan, se abren los siguientes (apagado de serie).
 --   5. La agenda dice qué le falla.
 --   6. El aviso en directo a las páginas sale solo cuando cambian las horas, y como mucho uno cada dos segundos.
+--   7. Dos reservas de la misma persona en el mismo instante dejan una sola.
 
 -- ───────────────────────── 1. Las llamadas sin su evento o sin su enlace ─────────────────────────
 
@@ -506,6 +507,14 @@ begin
   if errores > 0 then
     p := p || jsonb_build_object('que', 'correos_error', 'desde', null, 'texto', case when errores = 1 then '1 correo no ha llegado a su destino: puede que la dirección esté mal escrita.' else format('%s correos no han llegado a su destino: puede que las direcciones estén mal escritas.', errores) end);
   end if;
+  -- Los avisos de tu CRM: si existe public.agenda_salud_propia(), que devuelve una lista como esta, salen con los demás.
+  if to_regprocedure('public.agenda_salud_propia()') is not null then
+    begin
+      execute 'select $1 || coalesce(public.agenda_salud_propia(), ''[]''::jsonb)' into p using p;
+    exception when others then
+      p := p || jsonb_build_object('que', 'propia', 'desde', null, 'texto', 'Los avisos del CRM no se pueden leer: ' || left(sqlerrm, 200));
+    end;
+  end if;
   return jsonb_build_object('ok', jsonb_array_length(p) = 0, 'problemas', p);
 end $$;
 
@@ -550,6 +559,52 @@ create trigger agenda_pulso_reserva_panel after update on public.agenda_reservas
         and (old.asignacion is distinct from new.asignacion or old.resultado is distinct from new.resultado or old.respuesta_google is distinct from new.respuesta_google))
   execute function public.agenda_pulso_latir('panel');
 
+-- ───────────────────────── 7. Dos reservas de la misma persona en el mismo instante ─────────────────────────
+
+-- Desde el móvil y desde el ordenador, por ejemplo. Las de una misma persona entran de una en una y cada una queda fechada después de la
+-- anterior: la última ve siempre a las demás y agenda_liberar_otras las quita, así que se queda una sola.
+create or replace function public.agenda_reserva_insertar(_p jsonb) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_id uuid;
+  v_envio uuid;
+  v_n integer;
+  v_antes timestamptz;
+begin
+  perform pg_advisory_xact_lock(hashtext('agenda_persona'), hashtext((_p ->> 'evento_id') || ' ' || lower(btrim(_p ->> 'email'))));
+  select max(r.creada_en) into v_antes from public.agenda_reservas r
+   where lower(r.email) = lower(btrim(_p ->> 'email')) and r.evento_id = (_p ->> 'evento_id')::uuid;
+  begin
+    if nullif(_p ->> 'liberar', '') is not null then
+      update public.agenda_reservas
+         set estado = 'cancelada', cancelada_en = now(), cancelada_por = 'cambio_de_hora'
+       where id = (_p ->> 'liberar')::uuid and estado = 'reservada';
+      get diagnostics v_n = row_count;
+      if v_n = 0 then
+        raise exception 'La reserva que se cambia de hora ya no está viva' using errcode = 'unique_violation';
+      end if;
+    end if;
+    insert into public.agenda_reservas (
+      evento_id, closer_id, inicio, fin, margen_antes, margen_despues, nombre, email, telefono, zona, respuestas,
+      gestion_token, clave_envio, es_prueba, origen, asignacion, reagendada_de, creada_en)
+    values (
+      (_p ->> 'evento_id')::uuid, nullif(_p ->> 'closer_id', '')::uuid, (_p ->> 'inicio')::timestamptz, (_p ->> 'fin')::timestamptz,
+      coalesce((_p ->> 'margen_antes')::int, 0), coalesce((_p ->> 'margen_despues')::int, 0),
+      btrim(_p ->> 'nombre'), lower(btrim(_p ->> 'email')), nullif(btrim(coalesce(_p ->> 'telefono', '')), ''), nullif(_p ->> 'zona', ''),
+      coalesce(_p -> 'respuestas', '{}'::jsonb), _p ->> 'gestion_token', nullif(_p ->> 'clave_envio', ''),
+      coalesce((_p ->> 'es_prueba')::boolean, false)
+        or exists (select 1 from public.agenda_closers c where c.email = lower(btrim(_p ->> 'email')))
+        or exists (select 1 from public.agenda_equipo q where q.email = lower(btrim(_p ->> 'email'))),
+      coalesce(_p -> 'origen', '{}'::jsonb), nullif(_p ->> 'asignacion', ''),
+      nullif(_p ->> 'reagendada_de', '')::uuid, greatest(now(), v_antes + interval '1 microsecond'))
+    returning id into v_id;
+  exception when unique_violation then
+    select r.id into v_envio from public.agenda_reservas r where r.clave_envio = nullif(_p ->> 'clave_envio', '') limit 1;
+    return jsonb_build_object('ok', false, 'repetida', v_envio is null, 'envio', v_envio);
+  end;
+  return jsonb_build_object('ok', true, 'id', v_id);
+end $$;
+
 -- ───────────────────────── Permisos: solo el servidor ─────────────────────────
 
 alter table public.agenda_cola enable row level security;
@@ -567,7 +622,7 @@ begin
              'agenda_correos_tomar', 'agenda_correos_devolver', 'agenda_correos_liberar', 'agenda_correos_resultado', 'agenda_calendarios_por_leer',
              'agenda_calendario_leido', 'agenda_sin_solape', 'agenda_reserva_actualizar', 'agenda_datos', 'agenda_evento_dias', 'agenda_hay_trabajo',
              'agenda_salud', 'agenda_pulso_latir', 'agenda_horas_cambian', 'agenda_evento_soltado', 'agenda_evento_sobrante_borrado',
-             'agenda_cola_llave']) loop
+             'agenda_cola_llave', 'agenda_reserva_insertar']) loop
     execute format('revoke all on function %s from public', f.firma);
     if con_roles then
       execute format('revoke all on function %s from anon, authenticated', f.firma);

@@ -177,6 +177,32 @@ describe("la página pública con mucha gente", () => {
   });
 });
 
+describe("dos reservas de la misma persona en el mismo instante", () => {
+  it("se queda una sola, aunque la que empezó antes se guarde la última", async () => {
+    ctx = await preparar();
+    const a = await ctx.hacer(1, MARTES_10);
+    // Como si la primera hubiera empezado a guardarse después: sin su turno, ninguna de las dos quitaría a la otra.
+    await ctx.pg.query("update agenda_reservas set creada_en = creada_en + interval '3 seconds' where id = $1", [a.reserva.id]);
+    const b = await reservar(ctx.deps, { ...persona(1, MIERCOLES_10), clave_envio: "desde-el-ordenador" });
+    if (!b.ok) throw new Error(b.motivo);
+    expect(await ctx.fila(a.reserva.id)).toMatchObject({ estado: "cancelada", cancelada_por: "nueva_reserva" });
+    expect(await ctx.fila(b.reserva.id)).toMatchObject({ estado: "reservada" });
+  });
+});
+
+describe("los avisos de tu CRM", () => {
+  it("salen con los de la agenda, y si no se pueden leer también se dice", async () => {
+    ctx = await preparar();
+    expect(await ctx.fallos()).toEqual([]);
+    await ctx.pg.exec(`create function public.agenda_salud_propia() returns jsonb language sql stable as $$ select '[{"que":"crm","desde":null,"texto":"1 reserva no ha entrado en su ficha."}]'::jsonb $$`);
+    expect(await ctx.deps.base.salud()).toEqual({ ok: false, problemas: [{ que: "crm", desde: null, texto: "1 reserva no ha entrado en su ficha." }] });
+    await ctx.pg.exec(`create or replace function public.agenda_salud_propia() returns jsonb language plpgsql stable as $$ begin raise exception 'sin tabla'; end $$`);
+    expect((await ctx.deps.base.salud()).problemas[0]!.texto).toBe("Los avisos del CRM no se pueden leer: sin tabla");
+    await ctx.pg.exec("drop function public.agenda_salud_propia()");
+    expect(await ctx.fallos()).toEqual([]);
+  });
+});
+
 describe("el permiso de Google retirado", () => {
   beforeEach(async () => {
     ctx = await preparar();

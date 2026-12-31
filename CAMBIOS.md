@@ -9,6 +9,7 @@
 - Si desaparecen más de 10 llamadas a la vez de un calendario, no se cancela ninguna y sale un aviso en el panel.
 - Nuevo campo del evento, «Si se llenan, hasta (días)», vacío de serie: cuando caben menos de 6 llamadas más en los días que se ofrecen, se abren los siguientes.
 - Los topes por conexión pasan a 600 consultas de horas y 40 intentos de reserva por minuto, con un máximo nuevo de 30 llamadas nuevas por hora.
+- Dos reservas de la misma persona desde dos aparatos en el mismo instante dejan una sola.
 
 ### Correos
 
@@ -20,7 +21,7 @@
 
 ### Panel y páginas
 
-- El panel enseña arriba lo que le falla a la agenda, y `GET /agenda/salud` responde 200 o 503 para vigilarla desde fuera.
+- El panel enseña arriba lo que le falla a la agenda, y `GET /agenda/salud` responde 200 o 503 para vigilarla desde fuera. Si tu CRM tiene avisos propios, salen con ellos ([docs/13-conectar-con-tu-crm.md](docs/13-conectar-con-tu-crm.md#que-el-panel-avise-si-una-reserva-no-entra-en-el-crm)).
 - En las reservas sale «Dice que no puede venir» cuando la persona rechaza la invitación de Google.
 - Las páginas de reservar, de gestionar y el panel se refrescan solas.
 

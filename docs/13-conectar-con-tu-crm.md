@@ -129,6 +129,28 @@ Lo que hace cada pieza y por qué:
 - **`new.es_prueba`.** Las reservas de prueba del equipo no ensucian el CRM.
 - **`when (...)` en el disparador de cambios.** Solo salta cuando cambia algo que le importa al CRM, no en cada ajuste interno de la agenda.
 
+## Que el panel avise si una reserva no entra en el CRM
+
+Con el disparador de arriba, un fallo solo queda en los registros de Postgres. Para verlo sin buscarlo, apunta la reserva que falla en una tabla y crea la función `public.agenda_salud_propia()`. Si existe, la agenda añade sus avisos a los suyos: salen arriba del panel y en `GET /agenda/salud`.
+
+```sql
+create table public.crm_pendientes (
+  reserva_id uuid primary key references public.agenda_reservas (id) on delete cascade,
+  desde timestamptz not null default now()
+);
+alter table public.crm_pendientes enable row level security;
+revoke all on public.crm_pendientes from public, anon, authenticated;
+
+create or replace function public.agenda_salud_propia() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce((select jsonb_build_array(jsonb_build_object('que', 'crm', 'desde', min(desde), 'texto', 'Reservas que no han entrado en el CRM: ' || count(*) || '.'))
+                     from public.crm_pendientes having count(*) > 0), '[]'::jsonb)
+$$;
+revoke all on function public.agenda_salud_propia() from public, anon, authenticated;
+```
+
+En `crm_al_cambiar_reserva()`, detrás del `raise warning`, añade `insert into public.crm_pendientes (reserva_id) values (new.id) on conflict do nothing;`, y detrás del `perform`, `delete from public.crm_pendientes where reserva_id = new.id;`. Para repetirlas sin tocar nada, un trabajo de `pg_cron` puede llamar cada minuto a `crm_registrar_reserva` con las que haya en la tabla: guardar dos veces la misma reserva no cambia nada.
+
 ## Qué pedirle a tu Claude
 
 Una frase que funciona:
