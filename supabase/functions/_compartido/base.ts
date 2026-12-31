@@ -191,8 +191,8 @@ export function baseAgenda(rpc: Rpc) {
     async soltarTurno(quien: string): Promise<void> {
       await rpc("agenda_cola_soltar", { quien });
     },
-    /** Apunta lo que le pasa al correo o a Google. null: vuelve a ir bien. */
-    async apuntarCola(p: { correo?: { tipo: "tope" | "permiso"; motivo: string; segundos: number } | null; google?: { tipo: "pasajero" | "permiso"; motivo: string } | null }): Promise<void> {
+    /** Apunta lo que le pasa al correo o a Google. null: vuelve a ir bien. `vuelve`: los correos que fallaron se intentan ya. */
+    async apuntarCola(p: { correo?: { tipo: "tope" | "permiso"; motivo: string; segundos: number } | null; vuelve?: boolean; google?: { tipo: "pasajero" | "permiso"; motivo: string } | null }): Promise<void> {
       await rpc("agenda_cola_apuntar", p);
     },
     async calendariosPorLeer(): Promise<CalendarioPorLeer[]> {

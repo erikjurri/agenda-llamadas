@@ -134,7 +134,7 @@ Los correos se guardan en `agenda_correos` con su hora de envío y una clave ún
 
 Solo hay una vuelta a la vez, de 50 segundos como mucho. En ella, la función:
 
-1. termina lo que quedó a medias con Google y lee lo que se ha tocado en Google Calendar;
+1. lee lo que se ha tocado en Google Calendar y termina lo que quedó a medias, sin gastar en ello más de 20 segundos antes de cada tanda de correos;
 2. toma los correos que ya tocan de 10 en 10, lo urgente primero: el recordatorio de 1 hora; después la confirmación, el cambio, el enlace y la cancelación; el recordatorio de 24 horas, «no vino» y, al final, los avisos al equipo;
 3. comprueba si cada uno sigue valiendo, lo rellena con la reserva como está ahora y lo envía al ritmo del proveedor (cerca de uno por segundo con Gmail y de dos por segundo con Resend);
 4. lo marca «enviado», «saltado» o «error».
@@ -145,7 +145,7 @@ Cuando un envío falla, lo que pasa depende del motivo:
 |---|---|
 | La cuenta ha llegado a su tope de envíos o de ritmo | Esperan todos el tiempo que pide el proveedor, sin gastar intentos. |
 | El proveedor no deja entrar (permiso retirado, clave que no vale) | Esperan todos, sin gastar intentos, se vuelve a probar a los 10 minutos y sale un aviso en el panel. |
-| El proveedor falla o no contesta | Ese correo tiene hasta 8 intentos, a 1, 4, 9, 16, 25, 36 y 49 minutos del anterior. |
+| El proveedor falla o no contesta | Ese correo tiene hasta 8 intentos, a 1, 4, 9, 16, 25, 36 y 49 minutos del anterior. Si antes salen tres seguidos, el proveedor ya va bien y se manda con ellos. |
 | La dirección o el mensaje no valen | Se marca «error» y no se reintenta. |
 
 Un correo que se queda «enviando» más de 5 minutos (la función se cortó a medias) se vuelve a tomar. A Resend se le pasa la clave del correo como `Idempotency-Key`, así un reintento nunca manda dos. Gmail y Brevo no tienen esa clave: si el correo sale y la respuesta se pierde por el camino, el reintento lo manda otra vez (pasa muy pocas veces).

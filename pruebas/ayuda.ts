@@ -293,7 +293,7 @@ export const persona = (i: number, inicio: string) => ({
   nombre: `Cliente ${i}`,
   email: `cliente${i}@correo.com`,
   prefijo: "+34",
-  numero: `600 000 ${String(i).padStart(3, "0")}`,
+  numero: `600 ${String(i).padStart(6, "0")}`,
   zona: "Europe/Madrid",
   respuestas: { reto: "Quiero ordenar mi agenda", presupuesto: "Más de 1.000 €" },
   clave_envio: `envio-${i}`,

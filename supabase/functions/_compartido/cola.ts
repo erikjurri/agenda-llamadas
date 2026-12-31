@@ -1,7 +1,7 @@
 // La cola: todo lo que la agenda hace sin nadie delante. La llama pg_cron cada pocos segundos si hay algo que hacer (supabase/cron.sql) y la
 // propia agenda después de cada reserva. Cada vuelta, una sola a la vez:
-//   1. termina lo que quedó a medias con Google (reservar.ts),
-//   2. lee lo que se ha tocado en Google Calendar: una llamada movida, borrada o contestada allí cambia también aquí,
+//   1. lee lo que se ha tocado en Google Calendar: una llamada movida, borrada o contestada allí cambia también aquí,
+//   2. termina lo que quedó a medias con Google (reservar.ts), si Google contesta,
 //   3. manda los correos que ya tocan, al ritmo que admite el proveedor y lo urgente primero.
 // Y vuelve a empezar hasta que no queda nada o se acaba su tiempo. Al final, si hace diez minutos que nadie ha leído lo ocupado de los días
 // que se ofrecen, lo lee y lo deja en la base.
@@ -41,6 +41,7 @@ export async function enviarCorreos(deps: Deps, cartero: Cartero, lote = 50, has
   const informe: InformeCorreos = { tomados: 0, enviados: 0, saltados: 0, errores: 0, esperan: 0, parados: null };
   const tomados = await deps.base.tomarCorreos(lote);
   informe.tomados = tomados.length;
+  let seguidos = 0;
   for (const [i, t] of tomados.entries()) {
     if (Date.now() >= hasta) {
       const resto = tomados.slice(i).map((x) => x.id);
@@ -119,8 +120,10 @@ export async function enviarCorreos(deps: Deps, cartero: Cartero, lote = 50, has
         });
         await deps.base.resultadoCorreo(t.id, "enviado");
         informe.enviados += 1;
-        // El primero que sale dice que el proveedor vuelve a ir bien.
-        if (informe.enviados === 1) await deps.base.apuntarCola({ correo: null }).catch(() => undefined);
+        // El primero que sale dice que la cuenta deja mandar. Con tres seguidos, el proveedor va bien del todo y los que fallaron antes no esperan
+        // a su siguiente intento.
+        seguidos += 1;
+        if (informe.enviados === 1 || seguidos === 3) await deps.base.apuntarCola({ correo: null, vuelve: seguidos === 3 }).catch(() => undefined);
       } catch (e) {
         const motivo = motivoDe(e);
         const tipo = tipoDeFallo(e);
@@ -137,6 +140,7 @@ export async function enviarCorreos(deps: Deps, cartero: Cartero, lote = 50, has
         await deps.base.resultadoCorreo(t.id, "error", motivo, tipo === "pasajero");
         deps.log("[agenda] no se pudo enviar un correo", { correo: t.id, plantilla, motivo });
         informe.errores += 1;
+        seguidos = 0;
       }
     } catch (e) {
       const motivo = motivoDe(e);
@@ -299,6 +303,9 @@ export type InformeVuelta = InformeCorreos & {
  */
 export const SEGUNDOS_VUELTA = 50;
 
+/** La parte de ese tiempo que puede gastar Google antes de cada tanda de correos. Aunque no conteste, los recordatorios salen a su hora. */
+const PARTE_GOOGLE = 0.4;
+
 const sumar = <T extends object>(a: T | null, b: T | null): T | null => {
   if (!a || !b) return a ?? b;
   const s = { ...a } as Record<string, unknown>;
@@ -331,9 +338,11 @@ export async function darVuelta(deps: Deps, cartero: Cartero | null, o: { segund
   let calendarios: InformeCalendarios | null = null;
   try {
     for (;;) {
-      // Primero Google: así la confirmación que esperaba el enlace sale en esta misma vuelta.
-      const p = await terminarPendientes(deps, hasta).catch(sin("lo que quedó a medias"));
-      const c = await leerCalendarios(deps, hasta).catch(sin("los calendarios"));
+      // Primero Google: así la confirmación que esperaba el enlace sale en esta misma vuelta. Los calendarios dicen si contesta; si acaba de
+      // fallar, lo que quedó a medias espera a que vuelva.
+      const google = Math.min(hasta, Date.now() + segundos * 1000 * PARTE_GOOGLE);
+      const c = await leerCalendarios(deps, google).catch(sin("los calendarios"));
+      const p = c?.fallos && !c.leidos ? null : await terminarPendientes(deps, google).catch(sin("lo que quedó a medias"));
       const m = cartero ? await enviarCorreos(deps, cartero, o.lote ?? 10, hasta) : null;
       pendientes = sumar(pendientes, p);
       calendarios = sumar(calendarios, c);

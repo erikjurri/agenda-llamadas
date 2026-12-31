@@ -55,7 +55,7 @@ Si están las dos formas, manda la A.
 
 ## Lo que se toca en Google Calendar
 
-La cola lee cada calendario del equipo cada 2 minutos si tiene llamadas por venir y cada 30 si no las tiene.
+La cola lee cada calendario del equipo cada 2 minutos si tiene llamadas por venir y cada 30 si no las tiene. Mientras Google falla, los lee cada 2 minutos para saber cuándo ha vuelto.
 
 | En Google Calendar | En la agenda |
 |---|---|
@@ -90,7 +90,7 @@ Debajo, la lista de calendarios que ve la cuenta del negocio con su permiso. Un 
 
 - **Lo ocupado** se pide con una sola consulta para todo el equipo (`freeBusy`) y se guarda 45 segundos: cien visitas a la vez hacen una consulta. Cuando una hora se libera, lo guardado deja de valer. Si Google no contesta, vale lo último bueno de hasta 15 minutos, también al reservar. Al reservar, a las personas libres a esa hora se les vuelve a mirar Google en ese momento.
 - **El evento** lleva un id sacado del de la reserva: si la red corta y se reintenta, Google no crea dos eventos ni dos Meet.
-- **Si Google falla o tarda al crear el evento**, la reserva se queda guardada (quien reserva ve su confirmación) y sale en el panel como «Sin persona asignada», con el error. La cola lo vuelve a intentar con la misma persona, con esperas de 1, 2, 4, 8, 15 y 30 minutos, y después cada 30, hasta la hora de la llamada. Desde el panel también se puede dar a otra persona.
+- **Si Google falla o tarda al crear el evento**, la reserva se queda guardada (quien reserva ve su confirmación) y sale en el panel como «Sin persona asignada», con el error. La cola lo vuelve a intentar con la misma persona, con esperas de 1, 2, 4, 8, 15 y 30 minutos, y después cada 30, hasta la hora de la llamada. Si el fallo era de Google, las termina todas en cuanto vuelve a contestar. Desde el panel también se puede dar a otra persona.
 - **Si la sala de Meet todavía no está lista**, la cola recoge el enlace después, y la confirmación lo espera hasta 10 minutos ([05-correos.md](05-correos.md)).
 - **Si la cuenta llega a su tope de invitaciones de Google Calendar**, el evento se crea sin invitar y quien reserva recibe el enlace en su correo de confirmación.
 - **Al cambiar de hora con la misma persona**, el evento se mueve y conserva su Meet. Con otra persona, se crea en su calendario y se borra el de antes.

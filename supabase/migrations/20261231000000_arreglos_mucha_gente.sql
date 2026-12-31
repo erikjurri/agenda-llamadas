@@ -182,13 +182,17 @@ begin
   return jsonb_build_object('ok', found);
 end $$;
 
--- Lo que le pasa a un proveedor: { correo: { tipo, motivo, segundos } } o { google: { tipo, motivo } }. Con null, vuelve a ir bien.
+-- Lo que le pasa a un proveedor: { correo: { tipo, motivo, segundos } } o { google: { tipo, motivo } }. Con null, vuelve a ir bien, y lo que
+-- esperaba a su siguiente intento se hace ya (con el correo, solo si llega también `vuelve`).
 create or replace function public.agenda_cola_apuntar(_p jsonb) returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
 begin
   if _p ? 'correo' then
     if jsonb_typeof(_p -> 'correo') = 'null' then
       update public.agenda_cola set correo_tipo = null, correo_motivo = null, correo_desde = null, correo_hasta = null where id = 1 and correo_tipo is not null;
+      if coalesce((_p ->> 'vuelve')::boolean, false) then
+        update public.agenda_correos set enviar_en = now() where estado = 'pendiente' and intentos > 0 and enviar_en > now();
+      end if;
     else
       update public.agenda_cola set correo_tipo = _p -> 'correo' ->> 'tipo', correo_motivo = left(_p -> 'correo' ->> 'motivo', 500),
              correo_desde = coalesce(correo_desde, now()),
@@ -198,6 +202,10 @@ begin
   end if;
   if _p ? 'google' then
     if jsonb_typeof(_p -> 'google') = 'null' then
+      if exists (select 1 from public.agenda_cola q where q.id = 1 and q.google_desde is not null) then
+        update public.agenda_reservas set google_intentos = 0, google_proximo = now() where estado = 'reservada' and google_proximo > now();
+        update public.agenda_eventos_por_borrar set proximo = now() where intentos > 0 and proximo > now();
+      end if;
       update public.agenda_cola set google_tipo = null, google_motivo = null, google_desde = null, google_bien_en = now() where id = 1;
     else
       update public.agenda_cola set google_tipo = _p -> 'google' ->> 'tipo', google_motivo = left(_p -> 'google' ->> 'motivo', 500), google_desde = coalesce(google_desde, now()) where id = 1;
@@ -387,6 +395,17 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
+-- Cada cuánto se lee un calendario: cada dos minutos si su dueña tiene llamadas por venir (también las que esperan su evento) o si Google acaba
+-- de fallar, para saber pronto que ha vuelto. Si no, cada media hora.
+create or replace function public.agenda_cada_cuanto(_calendario text) returns interval
+language sql stable security definer set search_path = public as $$
+  select case when exists (select 1 from public.agenda_cola q where q.id = 1 and q.google_desde is not null)
+                or exists (select 1 from public.agenda_reservas r left join public.agenda_closers k on k.id = r.closer_id
+                           where r.estado = 'reservada' and r.inicio > now()
+                             and ((r.google_calendario = _calendario and r.google_evento_id is not null) or (k.calendario = _calendario and r.asignacion <> 'asignada')))
+              then interval '2 minutes' else interval '30 minutes' end
+$$;
+
 -- Los calendarios que toca leer, con sus llamadas por venir: cada 2 minutos si tiene alguna y, si no, cada 30, para saber que el permiso
 -- de Google sigue en pie antes de que alguien reserve.
 create or replace function public.agenda_calendarios_por_leer(_p jsonb) returns jsonb
@@ -406,7 +425,7 @@ begin
     insert into public.agenda_calendarios_leidos as l (calendario, intentado_en)
     select t.calendario, now() from todos t
     on conflict (calendario) do update set intentado_en = excluded.intentado_en
-      where l.intentado_en <= now() - case when exists (select 1 from suyas s where s.calendario = l.calendario) then interval '2 minutes' else interval '30 minutes' end
+      where l.intentado_en <= now() - public.agenda_cada_cuanto(l.calendario)
     returning l.calendario, l.leido_en)
   select coalesce(jsonb_agg(jsonb_build_object('calendario', t.calendario, 'reservas', coalesce(s.reservas, '[]'::jsonb),
            -- Dos minutos de más hacia atrás, por si el reloj de Google va por detrás. Google no guarda los cambios de más de unas semanas.
@@ -578,9 +597,7 @@ language sql stable security definer set search_path = public as $$
     or exists (select 1 from public.agenda_reservas_con_evento_suelto())
     or exists (select 1 from public.agenda_closers k left join public.agenda_calendarios_leidos l on l.calendario = k.calendario
                where k.calendario is not null and k.activo
-                 and (l.calendario is null or l.intentado_en <= now() - case when exists (
-                        select 1 from public.agenda_reservas r where r.estado = 'reservada' and r.inicio > now() and r.google_calendario = k.calendario and r.google_evento_id is not null)
-                      then interval '2 minutes' else interval '30 minutes' end)))
+                 and (l.calendario is null or l.intentado_en <= now() - public.agenda_cada_cuanto(k.calendario))))
 $$;
 
 -- La clave de la cola, para que la propia agenda la ponga en marcha: después de cada reserva (`ya`) y, si el reloj de la base se para, con
@@ -751,7 +768,7 @@ begin
              'agenda_correos_encolar', 'agenda_correos_tomar', 'agenda_correos_devolver', 'agenda_correos_liberar', 'agenda_correos_resultado', 'agenda_calendarios_por_leer',
              'agenda_calendario_leido', 'agenda_sin_solape', 'agenda_reserva_actualizar', 'agenda_datos', 'agenda_evento_dias', 'agenda_hay_trabajo',
              'agenda_salud', 'agenda_pulso_latir', 'agenda_horas_cambian', 'agenda_evento_soltado', 'agenda_evento_sobrante_borrado',
-             'agenda_cola_llave', 'agenda_reserva_insertar', 'agenda_google_guardar', 'agenda_google_por_leer']) loop
+             'agenda_cola_llave', 'agenda_cada_cuanto', 'agenda_reserva_insertar', 'agenda_google_guardar', 'agenda_google_por_leer']) loop
     execute format('revoke all on function %s from public', f.firma);
     if con_roles then
       execute format('revoke all on function %s from anon, authenticated', f.firma);

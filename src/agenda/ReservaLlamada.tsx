@@ -375,6 +375,15 @@ export function ReservaLlamada(p: PropsReserva) {
     } else setAviso(sinRespuesta(r.motivo) ? t.sinRespuesta : t.errorReservar);
   }
 
+  /** Al corregir un campo se quita su aviso, y con el último, el de arriba. */
+  function corrige(campo: string) {
+    if (!errores[campo]) return;
+    const quedan = { ...errores };
+    delete quedan[campo];
+    setErrores(quedan);
+    if (!Object.keys(quedan).length) setAviso((a) => (a === t.revisaDatos ? null : a));
+  }
+
   async function enviar(e: FormEvent) {
     e.preventDefault();
     if (!hora || !evento || enviando) return;
@@ -548,7 +557,7 @@ export function ReservaLlamada(p: PropsReserva) {
               )}
               {!sabidos.has("nombre") && (
   <Campo id="ag-nombre" etiqueta={t.nombre} error={errores["nombre"]}>
-                <input id="ag-nombre" autoComplete="name" maxLength={LIMITES.nombre} value={datos.nombre} onChange={(e) => setDatos({ ...datos, nombre: e.target.value })} aria-invalid={!!errores["nombre"]} />
+                <input id="ag-nombre" autoComplete="name" maxLength={LIMITES.nombre} value={datos.nombre} onChange={(e) => (corrige("nombre"), setDatos({ ...datos, nombre: e.target.value }))} aria-invalid={!!errores["nombre"]} />
               </Campo>
               )}
               {!sabidos.has("email") && (
@@ -560,7 +569,7 @@ export function ReservaLlamada(p: PropsReserva) {
                   autoComplete="email"
                   maxLength={LIMITES.email}
                   value={datos.email}
-                  onChange={(e) => setDatos({ ...datos, email: e.target.value })}
+                  onChange={(e) => (corrige("email"), setDatos({ ...datos, email: e.target.value }))}
                   aria-invalid={!!errores["email"]}
                 />
               </Campo>
@@ -573,6 +582,7 @@ export function ReservaLlamada(p: PropsReserva) {
                       value={elPais?.codigo ?? (datos.prefijo || "otro")}
                       onChange={(e) => {
                         const pa = paisDe(e.target.value);
+                        corrige("telefono");
                         setDatos({ ...datos, pais: pa?.codigo ?? "", prefijo: pa?.prefijo ?? (e.target.value === "otro" ? "" : e.target.value) });
                       }}
                     >
@@ -592,7 +602,7 @@ export function ReservaLlamada(p: PropsReserva) {
                       aria-label={t.numero}
                       placeholder={datos.prefijo ? undefined : t.otroPaisEjemplo}
                       value={datos.numero}
-                      onChange={(e) => setDatos({ ...datos, numero: e.target.value })}
+                      onChange={(e) => (corrige("telefono"), setDatos({ ...datos, numero: e.target.value }))}
                       aria-invalid={!!errores["telefono"]}
                     />
                   </div>
@@ -605,8 +615,8 @@ export function ReservaLlamada(p: PropsReserva) {
                   valor={respuestas[q.id]}
                   otro={otros[q.id] ?? ""}
                   error={errores[`pregunta:${q.id}`]}
-                  cambiar={(v) => setRespuestas({ ...respuestas, [q.id]: v })}
-                  cambiarOtro={(v) => setOtros({ ...otros, [q.id]: v })}
+                  cambiar={(v) => (corrige(`pregunta:${q.id}`), setRespuestas({ ...respuestas, [q.id]: v }))}
+                  cambiarOtro={(v) => (corrige(`pregunta:${q.id}`), setOtros({ ...otros, [q.id]: v }))}
                   t={t}
                 />
               ))}

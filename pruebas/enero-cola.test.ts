@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { darVuelta, empujon } from "../supabase/functions/_compartido/cola.ts";
 import { type Cartero, type Envio, ErrorCorreo } from "../supabase/functions/_compartido/correos.ts";
+import { ErrorGoogle } from "../supabase/functions/_compartido/google.ts";
 import { cancelar, horasLibres, reservar } from "../supabase/functions/_compartido/reservar.ts";
 import { persona } from "./ayuda.ts";
 import { BASE, HORA, LUNES_16, MARTES_10, MIERCOLES_10, preparar } from "./enero.ts";
@@ -251,6 +252,75 @@ describe("una vuelta cada vez", () => {
     await ctx.pasan(3);
     expect(await ctx.vuelta()).toMatchObject({ enviados: 1 });
     expect(new Set(ctx.buzon.enviados.map((e) => e.para)).size).toBe(2);
+  });
+});
+
+describe("cuando Google o el correo se caen un rato", () => {
+  beforeEach(async () => {
+    ctx = await preparar();
+  });
+  const LLAMADAS = ["09", "10"].flatMap((d) => ["09", "10", "11"].map((h) => `2026-12-${d}T${h}:00:00.000Z`));
+
+  it("con Google sin contestar, los correos salen en la misma vuelta, y lo que no da tiempo a probar no gasta su intento", async () => {
+    ctx.google.fallar = "crear";
+    for (const [i, x] of LLAMADAS.entries()) await ctx.hacer(i, x);
+    // A los diez minutos las confirmaciones dejan de esperar el enlace.
+    await ctx.pasan(11);
+    ctx.google.crearEvento = async () => {
+      await new Promise((r) => setTimeout(r, 450));
+      throw new ErrorGoogle("Google no contesta (prueba)", 503);
+    };
+    const v = await darVuelta(ctx.deps, ctx.buzon, { segundos: 2 });
+    expect(v.enviados).toBeGreaterThanOrEqual(6);
+    expect(LLAMADAS.map((_, i) => ctx.buzon.a(`cliente${i}@correo.com`).length)).toEqual(LLAMADAS.map(() => 1));
+    const { rows } = await ctx.pg.query<{ n: number }>("select count(*)::int n from agenda_reservas where google_intentos > 0");
+    expect(rows[0]!.n).toBeLessThanOrEqual(3);
+  });
+
+  it("si los calendarios acaban de fallar, lo que quedó a medias ni se intenta", async () => {
+    ctx.google.fallar = "crear";
+    await ctx.hacer(1, MIERCOLES_10);
+    await ctx.vuelta();
+    await ctx.pasan(3);
+    ctx.google.fallar = "todo";
+    const antes = ctx.google.llamadas.crear;
+    expect(await ctx.vuelta()).toMatchObject({ calendarios: { fallos: 1 }, pendientes: null });
+    expect(ctx.google.llamadas.crear).toBe(antes);
+  });
+
+  it("cuando Google vuelve, todo se termina en esa vuelta, sin esperar media hora al siguiente intento", async () => {
+    ctx.google.fallar = "todo";
+    for (const [i, x] of LLAMADAS.entries()) await ctx.hacer(i, x);
+    for (let i = 0; i < 40; i++) {
+      await ctx.pasan(1.3);
+      await ctx.vuelta();
+    }
+    const esperan = await ctx.pg.query<{ n: number }>("select count(*)::int n from agenda_reservas where asignacion = 'sin_closer' and google_proximo > now() + interval '3 minutes'");
+    expect(esperan.rows[0]!.n).toBeGreaterThan(0);
+    ctx.google.fallar = false;
+    await ctx.pasan(2);
+    await ctx.vuelta();
+    const { rows } = await ctx.pg.query<{ asignacion: string; meet_url: string | null }>("select asignacion, meet_url from agenda_reservas");
+    expect(rows.filter((x) => x.asignacion !== "asignada" || !x.meet_url)).toEqual([]);
+    // La confirmación salió sin el enlace, y ahora reciben el correo que lo lleva.
+    expect(LLAMADAS.map((_, i) => ctx.buzon.a(`cliente${i}@correo.com`).at(-1)!.texto.includes("meet.google.com"))).toEqual(LLAMADAS.map(() => true));
+    expect(await ctx.fallos()).toEqual([]);
+  });
+
+  it("cuando el correo vuelve, los que fallaron salen con los primeros que funcionan", async () => {
+    ctx.buzon.fallo = () => new Error("Gmail 503: Backend Error");
+    await ctx.hacer(1, LLAMADAS[0]!);
+    for (let i = 0; i < 4; i++) {
+      await ctx.vuelta();
+      await ctx.pasan(10);
+    }
+    await ctx.vuelta();
+    expect(await ctx.correos("estado = 'pendiente' and intentos >= 3 and enviar_en > now() + interval '5 minutes'")).toHaveLength(2);
+    ctx.buzon.fallo = null;
+    for (const [i, x] of LLAMADAS.slice(1, 4).entries()) await ctx.hacer(i + 2, x);
+    await ctx.vuelta();
+    expect(ctx.buzon.enviados).toHaveLength(8);
+    expect(ctx.buzon.a("cliente1@correo.com")).toHaveLength(1);
   });
 });
 

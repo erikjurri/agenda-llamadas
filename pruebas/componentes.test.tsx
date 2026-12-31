@@ -218,6 +218,26 @@ describe("ReservaLlamada", () => {
     });
   });
 
+  it("al corregir un campo se quita su aviso, y con el último, el de arriba", async () => {
+    const horas = vi.fn(async (): Promise<Horas> => ({ ok: true, evento: { ...EVENTO, telefono: "obligatorio" } as unknown as EventoPublico, dias: [{ dia: "2030-03-12", huecos: [H1] }] }));
+    render(<ReservaLlamada api={{ horas, reservar: vi.fn(), ics: () => "#" } as unknown as AgendaApi} evento="diagnostico" />);
+    fireEvent.click(await screen.findByRole("button", { name: "10:00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar la llamada" }));
+    const quedan = () => document.querySelectorAll(".ag-form .ag-error").length;
+    expect(quedan()).toBe(3);
+    fireEvent.change(screen.getByLabelText("Nombre y apellidos"), { target: { value: "A" } });
+    expect(quedan()).toBe(2);
+    expect(screen.getByText("Revisa los campos marcados.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Correo electrónico"), { target: { value: "ana@" } });
+    fireEvent.change(screen.getByLabelText("Prefijo"), { target: { value: "otro" } });
+    expect(quedan()).toBe(0);
+    expect(screen.queryByText("Revisa los campos marcados.")).toBeNull();
+    // Al confirmar se comprueba todo otra vez.
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar la llamada" }));
+    expect(quedan()).toBe(3);
+  });
+
   it("si el servidor no contesta, lo intenta otra vez solo, con la misma clave de envío", async () => {
     const reservar = vi.fn().mockResolvedValueOnce({ ok: false, motivo: "tiempo" }).mockResolvedValueOnce(CONFIRMACION);
     const api = { ...apiConHoras(), reservar, ics: () => "#" } as unknown as AgendaApi;

@@ -1004,8 +1004,7 @@ export type InformePendientes = { eventos_borrados: number; eventos_por_borrar: 
 export async function terminarPendientes(deps: Deps, hasta = Infinity): Promise<InformePendientes> {
   const informe: InformePendientes = { eventos_borrados: 0, eventos_por_borrar: 0, reservas_retomadas: 0, reservas_por_retomar: 0 };
   if (deps.google) {
-    for (const e of await deps.base.tomarSobrantes(10)) {
-      if (Date.now() >= hasta) break;
+    const x = await porTandas((n) => deps.base.tomarSobrantes(n), hasta, async (e) => {
       try {
         await conPlazo(deps, PLAZO.cola)
           .google!.borrarEvento(e.calendario, e.evento_google, e.avisar)
@@ -1013,26 +1012,48 @@ export async function terminarPendientes(deps: Deps, hasta = Infinity): Promise<
             if (!yaNoEsta(x)) throw x;
           });
         await deps.base.sobranteBorrado(e.calendario, e.evento_google);
-        informe.eventos_borrados += 1;
+        return true;
       } catch (x) {
         deps.log("[agenda] un evento que sobra sigue sin poder borrarse", { reserva: e.reserva_id, e: motivoDe(x) });
-        informe.eventos_por_borrar += 1;
+        return false;
       }
-    }
+    });
+    informe.eventos_borrados = x.bien;
+    informe.eventos_por_borrar = x.mal;
   }
-  for (const c of await deps.base.tomarAMedias(10)) {
-    if (Date.now() >= hasta) break;
+  const y = await porTandas((n) => deps.base.tomarAMedias(n), hasta, async (c) => {
     try {
-      if (await retomar(conPlazo(deps, PLAZO.cola), c)) informe.reservas_retomadas += 1;
-      else informe.reservas_por_retomar += 1;
+      return await retomar(conPlazo(deps, PLAZO.cola), c);
     } catch (e) {
       deps.log("[agenda] no se pudo terminar una reserva a medias", { reserva: c.reserva.id, falta: c.falta, e: motivoDe(e) });
-      informe.reservas_por_retomar += 1;
+      return false;
     }
-  }
+  });
+  informe.reservas_retomadas = y.bien;
+  informe.reservas_por_retomar = y.mal;
   if (informe.eventos_borrados || informe.reservas_retomadas) deps.cache?.olvidar("ocupado|");
   return informe;
 }
+
+/**
+ * Hace de tres en tres lo que toca, hasta que no queda nada, se acaba el tiempo o no sale ninguno de los tres. Lo que se toma ya tiene su
+ * siguiente intento apuntado para más tarde, así que con Google caído no se toma más de lo que se va a probar.
+ */
+async function porTandas<T>(tomar: (n: number) => Promise<T[]>, hasta: number, hacer: (x: T) => Promise<boolean>): Promise<{ bien: number; mal: number }> {
+  const salen = { bien: 0, mal: 0 };
+  while (Date.now() < hasta) {
+    const tanda = await tomar(TANDA);
+    const antes = salen.bien;
+    for (const x of tanda) {
+      if (Date.now() >= hasta) break;
+      if (await hacer(x)) salen.bien += 1;
+      else salen.mal += 1;
+    }
+    if (tanda.length < TANDA || salen.bien === antes) break;
+  }
+  return salen;
+}
+const TANDA = 3;
 
 /** Acaba una reserva a medias: su evento, su enlace, las otras llamadas de esa persona y sus correos. false: todavía le falta algo. */
 async function retomar(deps: Deps, c: ReservaAMedias): Promise<boolean> {
