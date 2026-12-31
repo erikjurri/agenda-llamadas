@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { componer, DESCRIPCION_PLANTILLAS, type NombrePlantilla, NOMBRES_PLANTILLAS, PLANTILLAS, rellenar, VARIABLES } from "../../../supabase/functions/_compartido/correos.ts";
 import type { PlantillaEditada, Pregunta, TipoPregunta, Ubicacion } from "../../../supabase/functions/_compartido/tipos.ts";
-import { Campo, type Contexto, copiar, type EventoPanel, Marca, SelectorZona, slugDe, Plegable } from "./comun.tsx";
+import { aCampo, Campo, type Contexto, copiar, deCampo, type EventoPanel, Marca, SelectorZona, slugDe, Plegable } from "./comun.tsx";
 import { resumenBasico, resumenCorreos, resumenDespues, resumenFormulario, resumenHoras, resumenPersonas } from "./resumen.ts";
 
 const NOMBRE_PLANTILLA: Record<NombrePlantilla, string> = {
@@ -92,13 +92,6 @@ export function Eventos({ ctx }: { ctx: Contexto }) {
 
 type Seccion = "basico" | "horas" | "formulario" | "despues" | "personas" | "correos" | "incrustar";
 
-/** Un ISO a lo que pide un input datetime-local, en la hora del navegador. */
-const aLocal = (iso: string | null) => {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-};
-
 function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPanel | null; cerrar: () => void }) {
   const [abiertos, setAbiertos] = useState<Seccion[]>([]);
   const [e, setE] = useState(() => ({
@@ -115,8 +108,8 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
     antelacion_horas: String((evento?.antelacion_minutos ?? 240) / 60),
     dias_vista: evento?.dias_vista ?? 14,
     dias_vista_max: evento?.dias_vista_max ? String(evento.dias_vista_max) : "",
-    desde: aLocal(evento?.desde ?? null),
-    hasta: aLocal(evento?.hasta ?? null),
+    desde: aCampo(evento?.desde ?? null, evento?.zona ?? "Europe/Madrid"),
+    hasta: aCampo(evento?.hasta ?? null, evento?.zona ?? "Europe/Madrid"),
     margen_antes: evento?.margen_antes ?? 0,
     margen_despues: evento?.margen_despues ?? 10,
     tope_dia: evento?.tope_dia ? String(evento.tope_dia) : "",
@@ -186,8 +179,8 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
         antelacion_minutos: Math.round(Number(e.antelacion_horas || 0) * 60),
         dias_vista: e.dias_vista,
         dias_vista_max: e.dias_vista_max,
-        desde: e.desde ? new Date(e.desde).toISOString() : "",
-        hasta: e.hasta ? new Date(e.hasta).toISOString() : "",
+        desde: deCampo(e.desde, e.zona) ?? "",
+        hasta: deCampo(e.hasta, e.zona) ?? "",
         margen_antes: e.margen_antes,
         margen_despues: e.margen_despues,
         tope_dia: e.tope_dia,
@@ -314,10 +307,10 @@ function EditorEvento({ ctx, evento, cerrar }: { ctx: Contexto; evento: EventoPa
             <Campo etiqueta="Zona horaria del evento" ayuda="La de tu negocio: la de la rejilla de horas, los correos al equipo y el máximo por día.">
               <SelectorZona valor={e.zona} cambiar={(z) => poner({ zona: z })} />
             </Campo>
-            <Campo etiqueta="Abre el (opcional)" ayuda="Para un lanzamiento: antes de esta fecha no se ofrece ninguna hora.">
+            <Campo etiqueta="Abre el (opcional)" ayuda="Para un lanzamiento: antes de esta fecha no se ofrece ninguna hora. Va en la zona horaria del evento.">
               <input type="datetime-local" value={e.desde} onChange={(x) => poner({ desde: x.target.value })} />
             </Campo>
-            <Campo etiqueta="Cierra el (opcional)" ayuda="Después de esta fecha no se ofrece ninguna hora.">
+            <Campo etiqueta="Cierra el (opcional)" ayuda="Después de esta fecha no se ofrece ninguna hora. Va en la zona horaria del evento.">
               <input type="datetime-local" value={e.hasta} onChange={(x) => poner({ hasta: x.target.value })} />
             </Campo>
           </div>

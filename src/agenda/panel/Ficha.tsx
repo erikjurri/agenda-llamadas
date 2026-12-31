@@ -1,9 +1,8 @@
 // La ficha de una llamada en el panel: lo que contestó la persona, cómo hablar con ella y lo que se puede hacer con su llamada.
 import { useState } from "react";
 import { lugarDeZona } from "../../../supabase/functions/_compartido/paises.ts";
-import { aUtc } from "../../../supabase/functions/_compartido/tiempo.ts";
 import type { Reserva } from "../../../supabase/functions/_compartido/tipos.ts";
-import { Campo, type Contexto, copiar } from "./comun.tsx";
+import { deCampo, Campo, type Contexto, copiar } from "./comun.tsx";
 
 export type FilaReserva = Reserva & { evento_nombre: string; evento_slug: string; closer_nombre: string | null; enlace_gestion_token: string };
 export type Accion = (nombre: string, datos: Record<string, unknown>, hecho: string) => Promise<boolean>;
@@ -58,10 +57,8 @@ export function Ficha(p: { r: FilaReserva; zona: string; ctx: Contexto; accion: 
     if (bien) setAbierto(null);
   }
   function cambiarHora() {
-    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(nueva);
-    if (!m) return;
-    const [, a, me, d, h, mi] = m.map(Number) as [number, number, number, number, number, number];
-    void hacer("reserva_cambiar_hora", { inicio: aUtc(a, me, d, h, mi, zona).toISOString() }, "Hora cambiada. Le llega el correo del cambio.");
+    const inicio = deCampo(nueva, zona);
+    if (inicio) void hacer("reserva_cambiar_hora", { inicio }, "Hora cambiada. Le llega el correo del cambio.");
   }
   const boton = (cual: Exclude<Abierto, null>, texto: string) => (
     <button className={`agp-boton ${cual === "cancelar" ? "agp-peligro" : "agp-claro"}`} aria-expanded={abierto === cual} onClick={() => setAbierto(abierto === cual ? null : cual)}>

@@ -2,6 +2,7 @@
 import { type ReactNode, useId, useMemo } from "react";
 import type { Franja } from "../../../supabase/functions/_compartido/disponibilidad.ts";
 import { lugarDeZona, PAISES } from "../../../supabase/functions/_compartido/paises.ts";
+import { aUtc, fechaLocal, horaEn } from "../../../supabase/functions/_compartido/tiempo.ts";
 import type { Ajustes, CloserConHorario, Evento } from "../../../supabase/functions/_compartido/tipos.ts";
 import type { Salud } from "../../../supabase/functions/_compartido/base.ts";
 import type { AgendaApi } from "../api.ts";
@@ -73,6 +74,17 @@ export function Plegable(p: { titulo: string; resumen: string; abierto: boolean;
       </div>
     </section>
   );
+}
+
+/** Un instante, como lo pide un campo de día y hora: en la zona que se le diga, sin mirar la del ordenador. */
+export const aCampo = (iso: string | null, zona: string): string => (iso ? `${fechaLocal(new Date(iso), zona).clave}T${horaEn(iso, zona)}` : "");
+
+/** Lo escrito en ese campo, como se guarda. Vacío o a medias, null. */
+export function deCampo(valor: string, zona: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(valor);
+  if (!m) return null;
+  const [, a, me, d, h, mi] = m.map(Number) as [number, number, number, number, number, number];
+  return aUtc(a, me, d, h, mi, zona).toISOString();
 }
 
 /** Las zonas para elegir: primero los países por su nombre, y después todas las ciudades. */

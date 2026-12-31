@@ -8,6 +8,7 @@ import { aUtc, conSuArticulo, fechaLocal, horaLocal, minutosDe } from "../supaba
 import { PAISES } from "../supabase/functions/_compartido/paises.ts";
 import { correoValido, falloDelTelefono, LIMITES, numeroLimpio, numeroValido, partirTelefono, prefijoValido, telefonoCompleto, validarRespuestas } from "../supabase/functions/_compartido/validar.ts";
 import { enlaceWhatsapp } from "../src/agenda/panel/Ficha.tsx";
+import { aCampo, deCampo } from "../src/agenda/panel/comun.tsx";
 
 describe("la hora como se escribe en cada país", () => {
   it("en España, de 0 a 24; en Latinoamérica, con am y pm", () => {
@@ -264,5 +265,15 @@ describe("la caché y los topes", () => {
     expect(tope.cabe("otra-ip")).toBe(true);
     reloj = 60_000;
     expect(tope.cabe("ip")).toBe(true);
+  });
+});
+
+describe("los campos de día y hora del panel", () => {
+  it("van en la zona del evento y no en la del ordenador", () => {
+    expect(deCampo("2027-01-05T18:00", "Europe/Madrid")).toBe("2027-01-05T17:00:00.000Z");
+    expect(deCampo("2027-01-05T18:00", "America/Mexico_City")).toBe("2027-01-06T00:00:00.000Z");
+    expect(aCampo("2026-12-31T23:00:00.000Z", "Europe/Madrid")).toBe("2027-01-01T00:00");
+    expect(aCampo("2027-01-06T00:00:00.000Z", "America/Mexico_City")).toBe("2027-01-05T18:00");
+    expect([deCampo("", "Europe/Madrid"), aCampo(null, "Europe/Madrid")]).toEqual([null, ""]);
   });
 });
