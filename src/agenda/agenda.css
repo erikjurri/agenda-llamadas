@@ -116,6 +116,11 @@
   border-top: 1px solid var(--ag-linea);
   font-size: 14px;
 }
+/* La primera letra solo se puede tocar en una caja de bloque, no en un texto en línea ni en un flex. */
+.ag-elegida strong,
+.ag-cuando strong {
+  display: inline-block;
+}
 .ag-elegida strong::first-letter,
 .ag-cuando strong::first-letter,
 .ag-horas-dia::first-letter {
@@ -218,9 +223,8 @@
 
 /* La lista entera, sin recorte: quien reserva ve de un vistazo hasta la última hora del día. */
 .ag-horas-dia {
-  display: flex;
-  align-items: center;
   min-height: 36px;
+  line-height: 36px;
   font-weight: 600;
   margin-bottom: 10px !important;
 }

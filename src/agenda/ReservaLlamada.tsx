@@ -4,7 +4,7 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { enlacesCalendario } from "../../supabase/functions/_compartido/calendario.ts";
 import { lugarDeZona, paisDe, paisDePrefijo, PAISES, paisDeZona } from "../../supabase/functions/_compartido/paises.ts";
-import { fechaEn, fechaLocal, horaEn, horaLocal, zonaValida } from "../../supabase/functions/_compartido/tiempo.ts";
+import { conSuArticulo, fechaEn, fechaLocal, horaEn, horaLocal, zonaValida } from "../../supabase/functions/_compartido/tiempo.ts";
 import type { EventoPublico, Pregunta } from "../../supabase/functions/_compartido/tipos.ts";
 import { correoValido, falloDelTelefono, LIMITES, llevaPrefijo, numeroValido, partirTelefono, prefijoValido, validarRespuestas } from "../../supabase/functions/_compartido/validar.ts";
 import type { AgendaApi, Confirmacion, Horas } from "./api.ts";
@@ -520,7 +520,7 @@ export function ReservaLlamada(p: PropsReserva) {
                         if (p.cambiar) void confirmarCambio();
                         else setPaso("datos");
                       }}
-                      textoSeguir={p.cambiar ? (enviando ? t.cambiando : t.cambiarA(hora ? horaLocal(hora, zona) : "")) : t.siguiente}
+                      textoSeguir={p.cambiar ? (enviando ? t.cambiando : conSuArticulo(t.cambiarA(hora ? horaLocal(hora, zona) : ""))) : t.siguiente}
                       ocupado={enviando}
                       zonaEvento={ev.zona}
                       cambiarZona={setZona}

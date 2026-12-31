@@ -139,8 +139,8 @@ export function horaLocal(iso: string | Date, zona: string): string {
   return `${h % 12 || 12}${min === "00" ? "" : `:${min}`} ${h < 12 ? "am" : "pm"}`;
 }
 
-/** «a las 1 pm» se dice «a la 1 pm». */
-export const conSuArticulo = (texto: string): string => texto.replace(/\blas (?=1(:\d{2})? [ap]m\b)/g, "la ");
+/** «a las 1 pm» se dice «a la 1 pm», y «a las 01:30», «a la 01:30». */
+export const conSuArticulo = (texto: string): string => texto.replace(/\blas (?=(?:1(?::\d{2})? [ap]m|0?1:\d{2})\b)/g, "la ");
 
 /** «jueves 4 de diciembre» (con el año si se pide) de un instante en una zona. */
 export function fechaEn(iso: string | Date, zona: string, conAnio = false): string {

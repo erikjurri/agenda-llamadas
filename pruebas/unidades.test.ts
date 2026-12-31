@@ -27,6 +27,7 @@ describe("la hora como se escribe en cada país", () => {
     expect(conSuArticulo("Mañana a las 1 pm tienes tu llamada")).toBe("Mañana a la 1 pm tienes tu llamada");
     expect(conSuArticulo("el martes a las 1:30 pm")).toBe("el martes a la 1:30 pm");
     expect(conSuArticulo("a las 11 am, a las 12 pm y a las 13:00")).toBe("a las 11 am, a las 12 pm y a las 13:00");
+    expect(conSuArticulo("Cambiar a las 01:30, a las 10:30 o a las 21:30")).toBe("Cambiar a la 01:30, a las 10:30 o a las 21:30");
   });
 });
 
